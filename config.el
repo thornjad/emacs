@@ -4622,7 +4622,7 @@ reverting is only for buffers with nothing local to lose. Calls
 day-notes are added dynamically via advice and would otherwise be
 skipped here entirely."
   (dolist (file (org-agenda-files))
-    (when-let ((buf (find-buffer-visiting file)))
+    (when-let* ((buf (find-buffer-visiting file)))
       (with-current-buffer buf
         (if (buffer-modified-p)
             (save-buffer)
@@ -4885,7 +4885,7 @@ a live non-transient previous buffer."
                             other))
                      (get-buffer-create "*scratch*"))))
     (dolist (name aero/agenda-transient-buffers)
-      (when-let ((buf (get-buffer name)))
+      (when-let* ((buf (get-buffer name)))
         (kill-buffer buf)))
     (switch-to-buffer target)
     (set-window-prev-buffers current-window
