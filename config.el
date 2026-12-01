@@ -4488,6 +4488,20 @@ ORIG, TYPE, MESSAGE and ARGS are those of `display-warning'."
             #'aero/org-collapse-entry-if-done)
   (add-hook 'org-after-todo-state-change-hook #'aero/org-expand-entry-if-todo)
 
+  ;; save the file after every todo state change; depth 90 runs it after the
+  ;; collapse/expand hooks so their edits land in the save
+  (defun aero/org-save-after-todo-change (&rest _)
+    "Save the current buffer after a todo, priority, tag or similar change."
+    (when (and buffer-file-name (buffer-modified-p))
+      (save-buffer)))
+  (add-hook 'org-after-todo-state-change-hook
+            #'aero/org-save-after-todo-change 90)
+
+  ;; same for the other metadata commands
+  (dolist (cmd '(org-priority org-set-tags-command aero/org-set-tags
+                 org-schedule org-deadline org-set-property))
+    (advice-add cmd :after #'aero/org-save-after-todo-change))
+
   ;; Get rid of the idiotic indentation after pressing enter
   (advice-add 'org-return :after #'aero/org-deindent-on-return)
   (with-eval-after-load 'evil
