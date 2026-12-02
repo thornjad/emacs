@@ -4490,12 +4490,29 @@ ORIG, TYPE, MESSAGE and ARGS are those of `display-warning'."
 
   ;; save the file after every todo state change; depth 90 runs it after the
   ;; collapse/expand hooks so their edits land in the save
+  (defvar aero/org-saving nil
+    "Non-nil while `aero/org-save-after-todo-change' is saving.
+Save hooks (e.g. `aero/org-roam-insert-modified-property') call the advised
+commands themselves, which would otherwise recurse into another save.")
   (defun aero/org-save-after-todo-change (&rest _)
     "Save the current buffer after a todo, priority, tag or similar change."
-    (when (and buffer-file-name (buffer-modified-p))
-      (save-buffer)))
+    (when (and buffer-file-name (buffer-modified-p) (not aero/org-saving))
+      (let ((aero/org-saving t))
+        (save-buffer))))
   (add-hook 'org-after-todo-state-change-hook
             #'aero/org-save-after-todo-change 90)
+
+  ;; the todo hook fires before a log note is stored, so the note edit dirties
+  ;; the buffer after that save; save again once the note lands
+  (defun aero/org-save-after-log-note (fn &rest args)
+    "Call FN with ARGS, then save the buffer the log note was written to."
+    (let ((buf (and (markerp org-log-note-marker)
+                    (marker-buffer org-log-note-marker))))
+      (prog1 (apply fn args)
+        (when (buffer-live-p buf)
+          (with-current-buffer buf
+            (aero/org-save-after-todo-change))))))
+  (advice-add 'org-store-log-note :around #'aero/org-save-after-log-note)
 
   ;; same for the other metadata commands
   (dolist (cmd '(org-priority org-set-tags-command aero/org-set-tags
