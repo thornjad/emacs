@@ -5190,15 +5190,17 @@ when it's one of `aero/todo-org-id-files', before save."
   "Backfill missing org IDs on TODO headings in `aero/todo-org-id-files',
 for tasks written directly to disk instead of through this Emacs.
 
-Skips a file if its buffer has unsaved edits, to avoid reverting over them."
+Skips a file if it doesn't exist, or if its buffer has unsaved edits, to
+avoid reverting over them."
   (dolist (path aero/todo-org-id-files)
-    (let ((buf (or (find-buffer-visiting path)
-                   (find-file-noselect path))))
-      (with-current-buffer buf
-        (unless (buffer-modified-p)
-          (revert-buffer t t t)
-          (aero/todo-org-ensure-task-ids)
-          (when (buffer-modified-p) (save-buffer)))))))
+    (when (file-exists-p path)
+      (let ((buf (or (find-buffer-visiting path)
+                     (find-file-noselect path))))
+        (with-current-buffer buf
+          (unless (buffer-modified-p)
+            (revert-buffer t t t)
+            (aero/todo-org-ensure-task-ids)
+            (when (buffer-modified-p) (save-buffer))))))))
 
 (defvar aero/todo-org-idle-id-sweep-timer
   (run-with-idle-timer 300 t #'aero/todo-org-idle-id-sweep)
