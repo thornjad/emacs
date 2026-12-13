@@ -3164,16 +3164,15 @@ instead of using cached settings."
       window-divider-default-places 'right-only
       window-divider-mode t)
 
-;; Set up 1-column window margins on each side for visual breathing room. Uses
-;; `window-state-change-hook` rather than `window-configuration-change-hook`
-;; because the latter fires on every individual window operation during layout
-;; changes, while the state-change hook coalesces into a single callback per
-;; redisplay cycle.
+;; Set up 1-column window margins on each side for visual breathing room. These
+;; are buffer-local defaults rather than a hook calling `set-window-margins',
+;; so Emacs applies them when the buffer is displayed, before any terminal
+;; (ghostel, vterm) is sized to the window. A hook that set the margins
+;; afterwards left the terminal 2 columns wider than the visible text area,
+;; since nothing resizes a terminal when only the margins change.
 
-(add-hook 'window-state-change-hook
-          (lambda ()
-            (set-window-margins
-             (car (get-buffer-window-list (current-buffer) nil t)) 1 1)))
+(setq-default left-margin-width 1
+              right-margin-width 1)
 
 ;; Make sure new frames use window-divider
 
