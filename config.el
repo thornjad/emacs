@@ -6409,15 +6409,12 @@ equivalent to the list containing 16."
 ;;;; Claude Code
 
 ;; This is a custom local package (`aero-claude`) for running Claude Code inside
-;; Emacs via vterm. I wrote this from scratch after trying several third-party
+;; Emacs via ghostel. I wrote this from scratch after trying several third-party
 ;; packages on GitHub (e.g. `claude-code-ide.el`) and finding them either too
-;; heavy, unreliable, or poorly suited to my workflow. The package handles
-;; several tricky vterm integration problems: it implements a synchronized
-;; output renderer that batches DEC sync blocks to eliminate flicker (libvterm
-;; ignores these markers), a split-and-close resize trick to force correct
-;; terminal dimensions on startup (with a drop-next-render mechanism to prevent
-;; the intermediate resize from causing duplicate display artifacts), and a
-;; clipboard image paste workaround since vterm lacks OSC 52 read support.
+;; heavy, unreliable, or poorly suited to my workflow. It started on vterm,
+;; which needed a synchronized-output renderer, a split-and-close resize trick
+;; and a clipboard image workaround; ghostel handles the first two natively,
+;; leaving only the image paste, jump-to-prompt and buffer tuning.
 
 ;; Key bindings available in claude buffers:
 
@@ -6426,14 +6423,13 @@ equivalent to the list containing 16."
 ;; | =SPC a c=     | Launch Claude Code for the current project                                 |
 ;; | =C-S-v=       | Paste clipboard image (saves to temp file via =pngpaste=, inserts path)    |
 ;; | =C-<escape>=  | Send literal escape to the terminal (useful for dismissing Claude prompts) |
-;; | =S-<return>=  | Insert a literal newline without submitting (inherited from vterm config)   |
+;; | =S-<return>=  | Insert a literal newline without submitting (sent by ghostel's key encoder)   |
 
 (package! aero-claude :localpackage
-  :commands (aero/claude aero/claude-force-redisplay)
+  :commands (aero/claude)
   :init
   (aero-leader-def
-    "ac" 'aero/claude
-    "as" 'aero/claude-force-redisplay))
+    "ac" 'aero/claude))
 
 
 ;;; Shell / Terminal
@@ -6507,6 +6503,56 @@ equivalent to the list containing 16."
     "c" 'multi-vterm
     "n" 'multi-vterm-next
     "p" 'multi-vterm-prev))
+
+;;;;; Ghostel
+
+;; Terminal backend for `aero-claude'. Prefer it over vterm, whose redraw
+;; recentering breaks scrolling during output.
+
+;; Mirrors `aero-claude''s `C-<escape>' -> `vterm-send-escape' convenience.
+;; By default ghostel's own terminal-key encoder claims every modified key
+;; including `C-<escape>', sending it on as an encoded Ctrl+Escape sequence
+;; (Kitty keyboard protocol) rather than a bare ESC byte -- most programs
+;; that aren't Kitty-protocol-aware don't recognize that as Escape, which is
+;; why it landed inconsistently. Listing it in `ghostel-keymap-exceptions'
+;; stops the encoder from claiming it in semi-char mode (the default input
+;; mode), so this binding in `ghostel-mode-map' -- the base map shared by
+;; every input mode -- is reached instead and sends a literal ESC.  Char
+;; mode intentionally ignores the exceptions list (it captures everything
+;; for full TUI passthrough), so this only smooths out the common case.
+(defun aero/ghostel-send-escape ()
+  "Send a literal escape to the terminal in the current ghostel buffer."
+  (interactive)
+  (ghostel-send-key "escape"))
+
+;; aero-theme underlines `nobreak-space' to flag stray U+00A0 in prose; CLI
+;; status lines (Claude Code's included) pad heavily with it, turning that
+;; into noise here, so ghostel buffers opt out.
+(defun aero/ghostel-disable-nobreak-highlight ()
+  "Do not visually flag non-breaking spaces in ghostel buffers."
+  (setq-local nobreak-char-display nil))
+
+(package! ghostel :borg "dakra/ghostel" :defer t
+  :commands (ghostel)
+  :custom
+  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "M-x" "M-:" "C-\\" "C-<escape>"))
+  :hook (ghostel-mode . aero/ghostel-disable-nobreak-highlight)
+  :config
+  (define-key ghostel-mode-map (kbd "C-<escape>") #'aero/ghostel-send-escape))
+
+;; These are built-in to Ghostel but need separate config
+(package! ghostel-eshell :subpackage
+  :after (ghostel)
+  :hook (eshell-load . ghostel-eshell-visual-command-mode))
+(package! evil-ghostel :subpackage
+  :load-path "lib/drones/ghostel/extensions/evil-ghostel"
+  :after (ghostel evil)
+  :hook (ghostel-mode . evil-ghostel-mode)
+  ;; Default 'auto forwards bare ESC to the terminal in alt-screen programs
+  ;; (Claude Code's CLI runs alt-screen); always run evil's own binding
+  ;; instead, leaving C-<escape> as the sole literal-ESC path.
+  :custom
+  (evil-ghostel-escape 'evil))
 
 ;;;;; Cursor Agent wrapper
 

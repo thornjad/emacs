@@ -361,3 +361,7 @@
 	path = lib/drones/yasnippet
 	url = https://github.com/joaotavora/yasnippet.git
 	ignore = untracked
+[submodule "ghostel"]
+	path = lib/drones/ghostel
+	url = https://github.com/dakra/ghostel.git
+	ignore = untracked
