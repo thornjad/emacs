@@ -1,0 +1,107 @@
+#!/usr/bin/env python3
+"""Minimal stdio MCP server for Claude Code sessions launched by aero-claude.
+
+Exposes one tool, set_session_title, which tells the running Emacs (via
+emacsclient) to title the session whose id is in CLAUDE_EMACS_ID. Standard
+library only.
+"""
+import json
+import os
+import subprocess
+import sys
+
+TOOL = {
+    "name": "set_session_title",
+    "description": (
+        "Set the title of this Claude Code session, shown in Emacs. Call once "
+        "per session, never again."
+    ),
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "3 to 6 words naming the task, no trailing punctuation.",
+            }
+        },
+        "required": ["title"],
+    },
+}
+
+
+def send(obj):
+    sys.stdout.write(json.dumps(obj) + "\n")
+    sys.stdout.flush()
+
+
+def elisp_string(s):
+    return '"' + s.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+def set_title(title):
+    session_id = os.environ.get("CLAUDE_EMACS_ID")
+    if not session_id:
+        return False, "CLAUDE_EMACS_ID is not set; this session was not launched from Emacs"
+    title = " ".join(str(title).split())[:80]
+    if not title:
+        return False, "title is empty"
+    expr = "(aero/claude-set-title %s %s)" % (elisp_string(session_id), elisp_string(title))
+    try:
+        proc = subprocess.run(
+            ["emacsclient", "-e", expr], capture_output=True, text=True, timeout=10
+        )
+    except (OSError, subprocess.TimeoutExpired) as err:
+        return False, "emacsclient failed: %s" % err
+    if proc.returncode != 0:
+        return False, "emacsclient error: %s" % (proc.stderr.strip() or proc.stdout.strip())
+    return True, "Session titled: %s" % title
+
+
+def handle(msg):
+    method = msg.get("method")
+    msg_id = msg.get("id")
+    if method == "initialize":
+        version = (msg.get("params") or {}).get("protocolVersion", "2025-03-26")
+        send({
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": {
+                "protocolVersion": version,
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "aero", "version": "1.0.0"},
+            },
+        })
+    elif method == "tools/list":
+        send({"jsonrpc": "2.0", "id": msg_id, "result": {"tools": [TOOL]}})
+    elif method == "tools/call":
+        params = msg.get("params") or {}
+        if params.get("name") != TOOL["name"]:
+            send({"jsonrpc": "2.0", "id": msg_id,
+                  "error": {"code": -32602, "message": "unknown tool"}})
+            return
+        ok, text = set_title((params.get("arguments") or {}).get("title", ""))
+        send({
+            "jsonrpc": "2.0",
+            "id": msg_id,
+            "result": {"content": [{"type": "text", "text": text}], "isError": not ok},
+        })
+    elif method == "ping":
+        send({"jsonrpc": "2.0", "id": msg_id, "result": {}})
+    elif msg_id is not None:
+        send({"jsonrpc": "2.0", "id": msg_id,
+              "error": {"code": -32601, "message": "method not found"}})
+
+
+def main():
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            handle(json.loads(line))
+        except json.JSONDecodeError:
+            continue
+
+
+if __name__ == "__main__":
+    main()
