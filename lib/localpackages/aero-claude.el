@@ -71,7 +71,11 @@ Uses pngpaste on macOS to extract the image from the system clipboard."
                  default-directory))
          (project-name (file-name-nondirectory (directory-file-name root)))
          (default-directory root)
-         (ghostel-shell '("env" "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1" "claude"))
+         ;; inline renderer keeps the transcript in the terminal buffer, so evil
+         ;; can scroll and search it; fullscreen (alt screen) leaves only the
+         ;; visible rows. Overrides user settings for Emacs sessions only.
+         (ghostel-shell '("env" "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1" "claude"
+                          "--settings" "{\"tui\":\"default\"}"))
          (ghostel-buffer-name (format "*claude-code[%s]*" project-name)))
     ;; a non-numeric prefix always creates a fresh buffer, so every call starts
     ;; a new session
