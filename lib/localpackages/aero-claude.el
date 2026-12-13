@@ -1,6 +1,17 @@
-;;; aero-claude.el --- Launch Claude Code in ghostel -*- lexical-binding: t; -*-
+;;; aero-claude.el --- Launch and manage Claude Code in ghostel -*- lexical-binding: t; -*-
 
-;; minimal wrapper that launches claude code in a ghostel buffer.
+;; launches claude code in ghostel buffers and manages the sessions:
+;;
+;; - every session gets a uuid chosen here (`--session-id'), so a buffer is tied
+;;   to its transcript in ~/.claude/projects/ from the start.
+;; - claude names its own sessions through a tiny MCP tool
+;;   (`aero-claude-mcp.py'), which calls `aero/claude-set-title' over
+;;   emacsclient. launching with --mcp-config and --append-system-prompt-file
+;;   keeps this scoped to sessions started from Emacs; nothing global changes.
+;; - `aero/claude-sessions' is a consult picker over live buffers, pinned
+;;   sessions and resumable history, with narrowing keys p, l and h.
+;; - `aero/claude-quote-reply' pastes the selected text as a blockquote.
+;; - `aero/claude-fork' forks a session (--resume ID --fork-session).
 ;;
 ;; this used to run in vterm, which needed a sync-block renderer, a
 ;; split-and-close resize trick and body-dimension fixes. ghostel (libghostty)
@@ -18,15 +29,198 @@
 
 ;;; Code:
 
+(require 'cl-lib)
+(require 'subr-x)
 (require 'ghostel)
 (declare-function project-root "project")
 (declare-function evil-local-set-key "evil-core")
+(declare-function evil-insert-state "evil-states")
+(declare-function consult--read "consult")
+(defvar aero-cache-dir)
+(defvar consult--narrow)
+
+(defconst aero/claude--dir
+  (file-name-directory (or load-file-name buffer-file-name))
+  "Directory holding this package and its helper script.")
+
+(defconst aero/claude--projects-dir (expand-file-name "~/.claude/projects/")
+  "Where Claude Code keeps one jsonl transcript per session.")
+
+(defconst aero/claude--history-limit 300
+  "Most history sessions (newest first) the picker reads.")
+
+(defconst aero/claude--naming-prompt
+  "This session runs inside Emacs. After your first reply, call the \
+mcp__aero__set_session_title tool once with a title of 3 to 6 words naming \
+the task: lowercase except proper nouns, no trailing punctuation. If the first \
+message gives no task yet, wait until the topic is clear. Never retitle the \
+session afterwards."
+  "Appended to the system prompt of sessions that have no title yet.")
+
+(defconst aero/claude--fork-naming-prompt
+  "This session is a fork of an earlier one and runs inside Emacs. After your \
+first reply in this fork, call the mcp__aero__set_session_title tool once with \
+a title of 3 to 6 words naming what this fork is about, which may differ from \
+the original conversation: lowercase except proper nouns, no trailing \
+punctuation. Never retitle the session afterwards."
+  "Appended to the system prompt of a forked session, which gets its own title.")
+
+(defvar-local aero/claude--id nil "Session id (uuid) of this Claude buffer.")
+(defvar-local aero/claude--root nil "Directory this Claude session runs in.")
+(defvar-local aero/claude--title nil "Title of this Claude session, or nil.")
 
 (defun aero/claude--buffer-p (buf)
-  "Return non-nil if BUF is a claude-code buffer we manage."
-  (string-match-p "\\*claude-code\\[" (buffer-name buf)))
+  "Return non-nil if BUF is a Claude Code session buffer we manage."
+  (and (buffer-live-p buf) (buffer-local-value 'aero/claude--id buf) t))
 
-;;; Buffer configuration
+(defun aero/claude--buffers ()
+  "Return the live Claude session buffers."
+  (cl-remove-if-not #'aero/claude--buffer-p (buffer-list)))
+
+(defun aero/claude--buffer-for (id)
+  "Return the live buffer for session ID, or nil."
+  (cl-find id (aero/claude--buffers)
+           :key (lambda (b) (buffer-local-value 'aero/claude--id b))
+           :test #'equal))
+
+;;; Persistent state: pins and titles
+
+(defvar aero/claude--state nil
+  "Plist (:pins IDS :titles ((ID . TITLE) ...)), loaded lazily.")
+
+(defun aero/claude--state-file ()
+  "Return the file holding pins and titles."
+  (expand-file-name "claude-sessions.eld" aero-cache-dir))
+
+(defun aero/claude--state ()
+  "Return the state plist, loading it from disk the first time."
+  (or aero/claude--state
+      (setq aero/claude--state
+            (let ((file (aero/claude--state-file)))
+              (or (and (file-readable-p file)
+                       (ignore-errors
+                         (with-temp-buffer
+                           (insert-file-contents file)
+                           (read (current-buffer)))))
+                  (list :pins nil :titles nil))))))
+
+(defun aero/claude--state-save ()
+  "Write the state plist to disk."
+  (with-temp-file (aero/claude--state-file)
+    (let ((print-length nil) (print-level nil))
+      (prin1 (aero/claude--state) (current-buffer)))))
+
+(defun aero/claude--pinned-p (id)
+  "Return non-nil if session ID is pinned."
+  (member id (plist-get (aero/claude--state) :pins)))
+
+(defun aero/claude--toggle-pin (id)
+  "Toggle the pin on session ID and return the new pinned state."
+  (let* ((state (aero/claude--state))
+         (pins (plist-get state :pins))
+         (pinned (not (member id pins))))
+    (plist-put state :pins (if pinned (cons id pins) (delete id pins)))
+    (aero/claude--state-save)
+    pinned))
+
+(defun aero/claude--forked-p (id)
+  "Return non-nil if session ID is a fork."
+  (member id (plist-get (aero/claude--state) :forks)))
+
+(defun aero/claude--mark-fork (id)
+  "Tag session ID as a fork."
+  (let ((state (aero/claude--state)))
+    (unless (member id (plist-get state :forks))
+      (plist-put state :forks (cons id (plist-get state :forks)))
+      (aero/claude--state-save))))
+
+(defun aero/claude--stored-title (id)
+  "Return the title stored for session ID, or nil."
+  (cdr (assoc id (plist-get (aero/claude--state) :titles))))
+
+(defun aero/claude--store-title (id title)
+  "Store TITLE for session ID."
+  (let ((state (aero/claude--state)))
+    (plist-put state :titles
+               (cons (cons id title)
+                     (assoc-delete-all id (plist-get state :titles) #'equal)))
+    (aero/claude--state-save)))
+
+;;; Buffer naming and titles
+
+(defun aero/claude--project-name (root)
+  "Return a short project name for ROOT."
+  (file-name-nondirectory (directory-file-name root)))
+
+(defun aero/claude--buffer-name (root title)
+  "Return the buffer name for a session in ROOT with TITLE (may be nil)."
+  (let ((project (aero/claude--project-name root)))
+    (if title
+        (format "*claude[%s]: %s*" project title)
+      (format "*claude[%s]*" project))))
+
+;;;###autoload
+(defun aero/claude-set-title (id title)
+  "Title session ID as TITLE. Called by the MCP helper through emacsclient."
+  (aero/claude--store-title id title)
+  (when-let* ((buf (aero/claude--buffer-for id)))
+    (with-current-buffer buf
+      (setq aero/claude--title title)
+      (rename-buffer (aero/claude--buffer-name aero/claude--root title) t)))
+  title)
+
+;;; Launching
+
+(defun aero/claude--uuid ()
+  "Return a random version 4 uuid string."
+  (format "%04x%04x-%04x-4%03x-%04x-%04x%04x%04x"
+          (random 65536) (random 65536) (random 65536) (random 4096)
+          (logior #x8000 (logand (random 65536) #x3fff))
+          (random 65536) (random 65536) (random 65536)))
+
+(defun aero/claude--support-files (fork)
+  "Write the MCP config and naming prompt; return (MCP-CONFIG . PROMPT-FILE).
+FORK non-nil selects the prompt for a forked session."
+  (let ((mcp (expand-file-name "claude-mcp.json" aero-cache-dir))
+        (prompt (expand-file-name (if fork "claude-fork-naming-prompt.txt"
+                                    "claude-naming-prompt.txt")
+                                  aero-cache-dir)))
+    (with-temp-file mcp
+      (insert (json-serialize
+               `(:mcpServers
+                 (:aero (:command "python3"
+                         :args ,(vector (expand-file-name "aero-claude-mcp.py"
+                                                          aero/claude--dir))
+                         :env (:CLAUDE_EMACS_ID "${CLAUDE_EMACS_ID}"))))))
+      (insert "\n"))
+    (with-temp-file prompt
+      (insert (if fork aero/claude--fork-naming-prompt aero/claude--naming-prompt)
+              "\n"))
+    (cons mcp prompt)))
+
+(defun aero/claude--command (id resume fork name-p)
+  "Return the argv for session ID.
+RESUME is a session id to resume, FORK non-nil to fork it into ID, and
+NAME-P non-nil to ask Claude to title the session."
+  (let ((files (aero/claude--support-files fork)))
+    (append (list "env" "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1"
+                  (concat "CLAUDE_EMACS_ID=" id)
+                  "claude")
+            (cond (fork (list "--resume" resume "--fork-session" "--session-id" id))
+                  (resume (list "--resume" resume))
+                  (t (list "--session-id" id)))
+            ;; inline renderer keeps the transcript in the terminal buffer, so
+            ;; evil can scroll and search it; fullscreen (alt screen) leaves only
+            ;; the visible rows. Overrides user settings for Emacs sessions only.
+            (list "--settings" "{\"tui\":\"default\"}"
+                  "--mcp-config" (car files)
+                  "--allowedTools" "mcp__aero__set_session_title")
+            (when name-p
+              (append (list "--append-system-prompt-file" (cdr files))
+                      ;; a resumed conversation replays the system prompt
+                      ;; recorded at its first request, which lacks the
+                      ;; naming prompt, unless the snapshot is turned off
+                      (when resume (list "--system-prompt-snapshot" "off")))))))
 
 (defun aero/claude--configure-buffer ()
   "Apply buffer-local tuning for Claude Code."
@@ -37,15 +231,47 @@
   (when-let* ((proc (get-buffer-process (current-buffer))))
     (set-process-query-on-exit-flag proc t)))
 
-;;; Navigation
+(cl-defun aero/claude--start (&key root resume fork title)
+  "Start a Claude Code session in a new ghostel buffer and return it.
+ROOT is the directory to run in. RESUME is a session id to resume, FORK
+non-nil to fork it into a new session instead of continuing it. TITLE is
+the known title; without one Claude is asked to name the session."
+  (let* ((root (file-name-as-directory (expand-file-name root)))
+         (id (if (and resume (not fork)) resume (aero/claude--uuid)))
+         (default-directory root)
+         (ghostel-shell (aero/claude--command id resume fork (or fork (null title))))
+         ;; a non-numeric prefix always creates a fresh buffer
+         (ghostel-buffer-name (aero/claude--buffer-name root title)))
+    (when title (aero/claude--store-title id title))
+    (when fork (aero/claude--mark-fork id))
+    (ghostel '(4))
+    (setq aero/claude--id id
+          aero/claude--root root
+          aero/claude--title title)
+    (aero/claude--configure-buffer)
+    (local-set-key (kbd "C-S-v") #'aero/claude-paste-image)
+    (evil-local-set-key 'normal (kbd "G") #'aero/claude-jump-to-prompt)
+    (current-buffer)))
+
+(defun aero/claude--default-root ()
+  "Return the project root, or `default-directory' outside a project."
+  (if-let* ((proj (project-current)))
+      (project-root proj)
+    default-directory))
+
+;;;###autoload
+(defun aero/claude ()
+  "Launch a new Claude Code session in a ghostel buffer for the current project."
+  (interactive)
+  (aero/claude--start :root (aero/claude--default-root)))
+
+;;; Navigation and clipboard
 
 (defun aero/claude-jump-to-prompt ()
   "Jump to the end of the buffer and recenter so the last line is visible."
   (interactive)
   (goto-char (point-max))
   (recenter -1))
-
-;;; Clipboard image paste
 
 (defun aero/claude-paste-image ()
   "Save clipboard image to a temp file and insert its path into the terminal.
@@ -59,31 +285,460 @@ Uses pngpaste on macOS to extract the image from the system clipboard."
       (ghostel-send-string tmpfile)
       (message "Pasted image: %s" tmpfile))))
 
-;;; Entry point
+;;; Quote reply
+
+(defconst aero/claude--blank-re "[ \t\n ]+"
+  "Whitespace in terminal text, which the TUI pads with non-breaking spaces.")
+
+(defun aero/claude--clean-quote (text)
+  "Return TEXT from a Claude buffer with the TUI decoration removed.
+Strips the leading bullet, trailing whitespace, the common indent and
+surrounding blank lines."
+  (let* ((lines (mapcar (lambda (l)
+                          (string-trim-right
+                           (replace-regexp-in-string "\\`[⏺●][  ]" "  " l)
+                           aero/claude--blank-re))
+                        (split-string text "\n")))
+         (indent (or (cl-loop for l in lines
+                              unless (string-empty-p l)
+                              minimize (- (length l)
+                                          (length (string-trim-left l aero/claude--blank-re))))
+                     0))
+         (lines (mapcar (lambda (l) (if (string-empty-p l) l (substring l indent)))
+                        lines)))
+    (string-trim (string-join lines "\n") "\n+" "\n+")))
+
+(defconst aero/claude--prompt-prefix-re "\\`\\(?:❯\\| \\{0,2\\}\\)"
+  "Matches the TUI's decoration at the start of a prompt-box line.
+The first line starts with the prompt marker, later lines with indent.")
+
+(defun aero/claude--prompt-line-text (line)
+  "Return LINE, a prompt-box row, without the TUI decoration."
+  (string-trim (replace-regexp-in-string aero/claude--prompt-prefix-re "" line)
+               aero/claude--blank-re aero/claude--blank-re))
+
+(defun aero/claude--quote-newlines ()
+  "Return how many newlines to send before a quote at the terminal cursor.
+The quote's `>' must start a line, with a blank line above it unless it
+is the first line of the prompt."
+  (if-let* ((pos (ghostel-cursor-point)))
+      (save-excursion
+        (goto-char pos)
+        (let ((line (buffer-substring-no-properties (line-beginning-position) pos)))
+          (cond ((not (string-empty-p (aero/claude--prompt-line-text line))) 2)
+                ((string-prefix-p "❯" line) 0)
+                (t (forward-line -1)
+                   (if (string-empty-p
+                        (aero/claude--prompt-line-text
+                         (buffer-substring-no-properties (line-beginning-position)
+                                                         (line-end-position))))
+                       0
+                     1)))))
+    0))
+
+(defun aero/claude--send-newlines (n)
+  "Insert N newlines into the prompt without submitting it."
+  (dotimes (_ n)
+    (ghostel-send-key "return" "shift")))
 
 ;;;###autoload
-(defun aero/claude ()
-  "Launch Claude Code in a ghostel buffer for the current project."
+(defun aero/claude-quote-reply (beg end)
+  "Paste the region BEG to END into the prompt as a blockquote.
+The quote starts its own line with a blank line above (unless it opens
+the prompt) and below. Leaves point in the prompt, ready to type."
+  (interactive "r")
+  (unless (aero/claude--buffer-p (current-buffer))
+    (user-error "Not in a Claude buffer"))
+  (let ((quote (aero/claude--clean-quote (buffer-substring-no-properties beg end)))
+        (newlines (aero/claude--quote-newlines)))
+    (when (string-empty-p quote)
+      (user-error "Nothing to quote"))
+    (deactivate-mark)
+    (when (fboundp 'evil-insert-state) (evil-insert-state))
+    ;; newlines go in as shift-return keystrokes rather than as part of the
+    ;; paste, since the TUI folds a paste of 4 or more lines into a placeholder
+    (aero/claude--send-newlines newlines)
+    (ghostel-paste-string
+     (mapconcat (lambda (l) (if (string-empty-p l) ">" (concat "> " l)))
+                (split-string quote "\n") "\n"))
+    (aero/claude--send-newlines 2)))
+
+;;; Session discovery
+
+(defvar aero/claude--meta-cache (make-hash-table :test 'equal)
+  "Map from jsonl file to (MTIME . (ROOT . PROMPT)).")
+
+(defun aero/claude--content-text (content)
+  "Return the text of a message CONTENT (a string or a vector of parts)."
+  (cond ((stringp content) content)
+        ((vectorp content)
+         (cl-loop for part across content
+                  when (equal (alist-get 'type part) "text")
+                  return (alist-get 'text part)))))
+
+(defun aero/claude--read-first-prompt (file)
+  "Return (ROOT . PROMPT) for the first human message in FILE, or nil."
+  (with-temp-buffer
+    (let ((coding-system-for-read 'utf-8))
+      (insert-file-contents file nil 0 262144))
+    (goto-char (point-min))
+    (let (result)
+      (while (and (not result) (not (eobp)))
+        (let ((line (buffer-substring (line-beginning-position) (line-end-position))))
+          (when (and (string-prefix-p "{" line)
+                     (string-suffix-p "}" line)
+                     (string-search "\"type\":\"user\"" line))
+            (when-let* ((rec (ignore-errors (json-parse-string line :object-type 'alist)))
+                        ((equal (alist-get 'type rec) "user"))
+                        ((equal (alist-get 'kind (alist-get 'origin rec)) "human"))
+                        (text (aero/claude--content-text
+                               (alist-get 'content (alist-get 'message rec))))
+                        ((not (string-prefix-p "<" (string-trim text)))))
+              (setq result (cons (alist-get 'cwd rec)
+                                 (string-trim (replace-regexp-in-string "[ \t\n]+" " " text)))))))
+        (forward-line 1))
+      result)))
+
+(defun aero/claude--file-meta (file)
+  "Return (MTIME ROOT PROMPT) for jsonl FILE, using a per-mtime cache, or nil."
+  (let* ((mtime (float-time (file-attribute-modification-time (file-attributes file))))
+         (hit (gethash file aero/claude--meta-cache)))
+    (if (and hit (= (car hit) mtime))
+        (when (cdr hit) (cons mtime (cdr hit)))
+      (let ((info (aero/claude--read-first-prompt file)))
+        (puthash file (cons mtime info) aero/claude--meta-cache)
+        (when info (cons mtime info))))))
+
+(defun aero/claude--transcript-titles ()
+  "Return a hash from session id to a title found in the transcripts.
+A latest custom-title (set by /rename or the desktop app) wins over the
+latest ai-title that Claude Code writes on its own."
+  (let ((custom (make-hash-table :test 'equal))
+        (auto (make-hash-table :test 'equal)))
+    (with-temp-buffer
+      (let ((coding-system-for-read 'utf-8))
+        (when (zerop (call-process
+                      "rg" nil t nil "--no-filename" "--no-line-number" "-o"
+                      "--glob" "*.jsonl"
+                      "\"(?:customTitle|aiTitle)\":\"(?:[^\"\\\\]|\\\\.)*\",\"sessionId\":\"[0-9a-f-]{36}\""
+                      aero/claude--projects-dir))
+          (goto-char (point-min))
+          (while (not (eobp))
+            (when-let* ((rec (ignore-errors
+                               (json-parse-string
+                                (concat "{" (buffer-substring (line-beginning-position)
+                                                              (line-end-position))
+                                        "}")
+                                :object-type 'alist)))
+                        (id (alist-get 'sessionId rec)))
+              (if-let* ((title (alist-get 'customTitle rec)))
+                  (puthash id title custom)
+                (puthash id (alist-get 'aiTitle rec) auto)))
+            (forward-line 1)))))
+    (maphash (lambda (id title) (unless (gethash id custom) (puthash id title custom)))
+             auto)
+    custom))
+
+;;; Busy detection
+
+(defconst aero/claude--busy-window 900
+  "Seconds of transcript silence after which a session counts as idle.")
+
+(defun aero/claude--record-state (rec)
+  "Return `busy' or `idle' for the user or assistant transcript record REC."
+  (let ((msg (alist-get 'message rec)))
+    (if (equal (alist-get 'type rec) "assistant")
+        (if (member (alist-get 'stop_reason msg)
+                    '("end_turn" "stop_sequence" "max_tokens" "refusal"))
+            'idle
+          'busy)
+      (let ((text (aero/claude--content-text (alist-get 'content msg))))
+        (if (and text (string-prefix-p "[Request interrupted" text)) 'idle 'busy)))))
+
+(defun aero/claude--busy-p (file)
+  "Return non-nil if transcript FILE shows a turn still in progress.
+Reads the last main-chain user or assistant record. A transcript that
+has been silent for `aero/claude--busy-window' seconds counts as idle."
+  (when-let* ((attrs (file-attributes file))
+              ((< (- (float-time) (float-time (file-attribute-modification-time attrs)))
+                  aero/claude--busy-window)))
+    (with-temp-buffer
+      (let ((size (file-attribute-size attrs))
+            (coding-system-for-read 'utf-8))
+        (insert-file-contents file nil (max 0 (- size 262144)) size))
+      (goto-char (point-max))
+      (let (state)
+        (while (and (null state) (not (bobp)))
+          (forward-line -1)
+          (let ((line (buffer-substring (line-beginning-position) (line-end-position))))
+            (when (or (string-search "\"type\":\"assistant\"" line)
+                      (string-search "\"type\":\"user\"" line))
+              (when-let* ((rec (ignore-errors (json-parse-string line :object-type 'alist)))
+                          ((member (alist-get 'type rec) '("user" "assistant")))
+                          ((not (eq (alist-get 'isSidechain rec) t))))
+                (setq state (aero/claude--record-state rec))))))
+        (eq state 'busy)))))
+
+(defun aero/claude--jsonl (id)
+  "Return the transcript file for session ID, or nil."
+  (car (file-expand-wildcards
+        (expand-file-name (concat "*/" id ".jsonl") aero/claude--projects-dir))))
+
+(defun aero/claude--history-files ()
+  "Return transcript files, newest first, up to the history limit."
+  (let* ((files (file-expand-wildcards
+                 (expand-file-name "*/*.jsonl" aero/claude--projects-dir)))
+         (stamped (mapcar (lambda (f)
+                            (cons (float-time (file-attribute-modification-time
+                                               (file-attributes f)))
+                                  f))
+                          files)))
+    (mapcar #'cdr
+            (seq-take (sort stamped (lambda (a b) (> (car a) (car b))))
+                      aero/claude--history-limit))))
+
+(defun aero/claude--truncate (s n)
+  "Return S cut to N characters with an ellipsis."
+  (if (> (length s) n) (concat (substring s 0 (1- n)) "…") s))
+
+(defun aero/claude--session-from-file (file customs)
+  "Return a session plist for transcript FILE, or nil. CUSTOMS maps id to title."
+  (when-let* ((meta (aero/claude--file-meta file))
+              (id (file-name-base file)))
+    (list :id id
+          :busy (aero/claude--busy-p file)
+          :mtime (car meta)
+          :root (or (cadr meta) default-directory)
+          :title (or (aero/claude--stored-title id)
+                     (gethash id customs)
+                     (aero/claude--truncate (cddr meta) 70)))))
+
+(defun aero/claude--sessions ()
+  "Return all known sessions, ordered pinned, live, then history.
+Each is a plist with :id :title :root :mtime :pinned and :buffer."
+  (let* ((customs (aero/claude--transcript-titles))
+         (seen (make-hash-table :test 'equal))
+         live history)
+    (dolist (buf (aero/claude--buffers))
+      (with-local-quit
+        (let* ((id (buffer-local-value 'aero/claude--id buf))
+               (file (aero/claude--jsonl id))
+               (title (or (buffer-local-value 'aero/claude--title buf)
+                          (aero/claude--stored-title id)
+                          (gethash id customs))))
+          (puthash id t seen)
+          (push (list :id id :buffer buf
+                      :busy (and file (aero/claude--busy-p file))
+                      :title (or title "new session")
+                      :root (buffer-local-value 'aero/claude--root buf)
+                      :mtime (if file
+                                 (float-time (file-attribute-modification-time
+                                              (file-attributes file)))
+                               (float-time)))
+                live))))
+    (dolist (file (aero/claude--history-files))
+      (let ((id (file-name-base file)))
+        (unless (gethash id seen)
+          (puthash id t seen)
+          (when-let* ((sess (aero/claude--session-from-file file customs)))
+            (push sess history)))))
+    ;; pinned sessions older than the history window
+    (dolist (id (plist-get (aero/claude--state) :pins))
+      (unless (gethash id seen)
+        (when-let* ((file (aero/claude--jsonl id))
+                    (sess (aero/claude--session-from-file file customs)))
+          (push sess history))))
+    (let* ((all (append live history))
+           (by-time (lambda (a b) (> (plist-get a :mtime) (plist-get b :mtime))))
+           (pinned (sort (cl-remove-if-not
+                          (lambda (s) (aero/claude--pinned-p (plist-get s :id))) all)
+                         by-time))
+           (rest (cl-remove-if (lambda (s) (aero/claude--pinned-p (plist-get s :id))) all)))
+      (dolist (s all)
+        (plist-put s :pinned (and (aero/claude--pinned-p (plist-get s :id)) t))
+        (plist-put s :forked (and (aero/claude--forked-p (plist-get s :id)) t)))
+      (append pinned
+              (sort (cl-remove-if-not (lambda (s) (plist-get s :buffer)) rest) by-time)
+              (sort (cl-remove-if (lambda (s) (plist-get s :buffer)) rest) by-time)))))
+
+;;; Artifacts
+
+(defun aero/claude--artifact-urls (id)
+  "Return the claude.ai artifact URLs mentioned in session ID, newest first."
+  (when-let* ((file (aero/claude--jsonl id)))
+    (with-temp-buffer
+      (call-process "rg" nil t nil "--no-filename" "--no-line-number" "-o"
+                    "https://claude\\.ai/artifact/[A-Za-z0-9_./-]*[A-Za-z0-9_]" file)
+      (nreverse (delete-dups (split-string (buffer-string) "\n" t))))))
+
+(defun aero/claude--open-artifacts (id)
+  "Open an artifact of session ID in the browser, asking when there are several."
+  (let ((urls (aero/claude--artifact-urls id)))
+    (pcase (length urls)
+      (0 (user-error "No artifacts in this session"))
+      (1 (browse-url (car urls)))
+      (_ (browse-url (completing-read "Artifact: " urls nil t))))))
+
+;;;###autoload
+(defun aero/claude-artifacts ()
+  "Open an artifact made in this Claude buffer's session in the browser."
   (interactive)
-  (let* ((proj (project-current))
-         (root (if proj
-                   (project-root proj)
-                 default-directory))
-         (project-name (file-name-nondirectory (directory-file-name root)))
-         (default-directory root)
-         ;; inline renderer keeps the transcript in the terminal buffer, so evil
-         ;; can scroll and search it; fullscreen (alt screen) leaves only the
-         ;; visible rows. Overrides user settings for Emacs sessions only.
-         (ghostel-shell '("env" "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1" "claude"
-                          "--settings" "{\"tui\":\"default\"}"))
-         (ghostel-buffer-name (format "*claude-code[%s]*" project-name)))
-    ;; a non-numeric prefix always creates a fresh buffer, so every call starts
-    ;; a new session
-    (ghostel '(4))
-    (aero/claude--configure-buffer)
-    (local-set-key (kbd "C-S-v") #'aero/claude-paste-image)
-    (evil-local-set-key 'normal (kbd "G") #'aero/claude-jump-to-prompt)
-    (current-buffer)))
+  (unless (aero/claude--buffer-p (current-buffer))
+    (user-error "Not in a Claude buffer"))
+  (aero/claude--open-artifacts aero/claude--id))
+
+;;; Fork and pin
+
+(defun aero/claude--fork (sess)
+  "Fork session plist SESS into a new buffer."
+  (aero/claude--start :root (plist-get sess :root)
+                      :resume (plist-get sess :id)
+                      :fork t
+                      :title (format "%s (fork)" (plist-get sess :title))))
+
+;;;###autoload
+(defun aero/claude-fork ()
+  "Fork this Claude buffer's session into a new buffer."
+  (interactive)
+  (unless (aero/claude--buffer-p (current-buffer))
+    (user-error "Not in a Claude buffer"))
+  (aero/claude--fork (list :id aero/claude--id
+                           :root aero/claude--root
+                           :title (or aero/claude--title "untitled"))))
+
+;;;###autoload
+(defun aero/claude-toggle-pin ()
+  "Pin or unpin this Claude buffer's session."
+  (interactive)
+  (unless (aero/claude--buffer-p (current-buffer))
+    (user-error "Not in a Claude buffer"))
+  (message "%s %s" (if (aero/claude--toggle-pin aero/claude--id) "Pinned" "Unpinned")
+           (or aero/claude--title (buffer-name))))
+
+;;; Session picker
+
+(defvar aero/claude--picker-action nil
+  "Action requested from inside the picker: pin, fork or artifacts.")
+(defvar aero/claude--picker-input nil "Minibuffer input when an action was requested.")
+(defvar aero/claude--picker-narrow nil "Narrowing key when an action was requested.")
+
+(defun aero/claude--picker-request (action)
+  "Exit the picker, asking it to perform ACTION on the current candidate."
+  (setq aero/claude--picker-action action
+        aero/claude--picker-input (minibuffer-contents)
+        aero/claude--picker-narrow consult--narrow)
+  (exit-minibuffer))
+
+(defun aero/claude-picker-pin ()
+  "Toggle the pin on the candidate under point."
+  (interactive)
+  (aero/claude--picker-request 'pin))
+
+(defun aero/claude-picker-fork ()
+  "Fork the candidate under point."
+  (interactive)
+  (aero/claude--picker-request 'fork))
+
+(defun aero/claude-picker-artifacts ()
+  "Open an artifact of the candidate under point in the browser."
+  (interactive)
+  (aero/claude--picker-request 'artifacts))
+
+(defvar aero/claude-picker-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-c p") #'aero/claude-picker-pin)
+    (define-key map (kbd "C-c f") #'aero/claude-picker-fork)
+    (define-key map (kbd "C-c a") #'aero/claude-picker-artifacts)
+    map)
+  "Extra keys in the Claude session picker.")
+
+(defun aero/claude--candidate (sess)
+  "Return the completion candidate string for session plist SESS."
+  (propertize
+   (concat (plist-get sess :title)
+           (propertize (concat " " (substring (plist-get sess :id) 0 8)) 'invisible t))
+   'aero-claude-sess sess))
+
+(defun aero/claude--age (time)
+  "Return a short age string for TIME, a float timestamp."
+  (let ((s (- (float-time) time)))
+    (cond ((< s 3600) (format "%dm" (max 1 (floor s 60))))
+          ((< s 86400) (format "%dh" (floor s 3600)))
+          (t (format "%dd" (floor s 86400))))))
+
+(defun aero/claude--annotate (cand)
+  "Return the annotation for candidate CAND."
+  (let ((s (get-text-property 0 'aero-claude-sess cand)))
+    (propertize
+     (format "  %s  %s%s%s%s"
+             (aero/claude--project-name (plist-get s :root))
+             (aero/claude--age (plist-get s :mtime))
+             (if (plist-get s :forked) "  ⑂ fork" "")
+             (if (plist-get s :buffer) "  ●" "")
+             (if (plist-get s :busy) "  working" ""))
+     'face 'completions-annotations)))
+
+(defun aero/claude--group (cand transform)
+  "Return the group title of CAND, or CAND itself when TRANSFORM is non-nil."
+  (if transform
+      cand
+    (let ((s (get-text-property 0 'aero-claude-sess cand)))
+      (cond ((plist-get s :pinned) "Pinned")
+            ((plist-get s :buffer) "Live")
+            (t "History")))))
+
+(defun aero/claude--narrow-p (cand)
+  "Return non-nil if CAND passes the current narrowing key."
+  (let ((s (get-text-property 0 'aero-claude-sess cand)))
+    (pcase consult--narrow
+      (?p (plist-get s :pinned))
+      (?f (plist-get s :forked))
+      (?l (plist-get s :buffer))
+      (?h (not (plist-get s :buffer)))
+      (_ t))))
+
+(defun aero/claude--open (sess)
+  "Switch to the live buffer of SESS, or resume it in a new buffer."
+  (if-let* ((buf (plist-get sess :buffer)))
+      (switch-to-buffer buf)
+    (aero/claude--start :root (plist-get sess :root)
+                        :resume (plist-get sess :id)
+                        :title (let ((title (plist-get sess :title)))
+                                 (and (not (equal title "new session")) title)))))
+
+;;;###autoload
+(defun aero/claude-sessions (&optional initial narrow)
+  "Pick a Claude session: pinned first, then live, then resumable history.
+Narrow with p (pinned), f (forks), l (live) or h (history). Inside the picker,
+C-c p toggles the pin, C-c f forks and C-c a opens an artifact in the
+browser. INITIAL and NARROW restore input and narrowing after an action."
+  (interactive)
+  (require 'consult)
+  (let* ((cands (mapcar #'aero/claude--candidate (aero/claude--sessions)))
+         (aero/claude--picker-action nil)
+         (cand (consult--read
+                cands
+                :prompt "Claude session: "
+                :category 'aero-claude-session
+                :require-match t
+                :sort nil
+                :initial initial
+                :initial-narrow narrow
+                :annotate #'aero/claude--annotate
+                :group #'aero/claude--group
+                :keymap aero/claude-picker-map
+                :narrow (list :predicate #'aero/claude--narrow-p
+                              :keys '((?p . "Pinned") (?f . "Forks")
+                                      (?l . "Live") (?h . "History")))
+                :lookup (lambda (sel cands &rest _)
+                          (and sel (cl-find sel cands :test #'string=)))))
+         (sess (get-text-property 0 'aero-claude-sess cand)))
+    (pcase aero/claude--picker-action
+      ('pin (aero/claude--toggle-pin (plist-get sess :id))
+            (aero/claude-sessions aero/claude--picker-input aero/claude--picker-narrow))
+      ('fork (aero/claude--fork sess))
+      ('artifacts (aero/claude--open-artifacts (plist-get sess :id)))
+      (_ (aero/claude--open sess)))))
 
 (provide 'aero-claude)
 

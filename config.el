@@ -6413,22 +6413,37 @@ equivalent to the list containing 16."
 ;; heavy, unreliable, or poorly suited to my workflow. It started on vterm,
 ;; which needed a synchronized-output renderer, a split-and-close resize trick
 ;; and a clipboard image workaround; ghostel handles the first two natively,
-;; leaving only the image paste, jump-to-prompt and buffer tuning.
+;; leaving only the image paste, jump-to-prompt and buffer tuning. On top of that
+;; it manages sessions: each one launches with a known session id, Claude titles
+;; its own sessions through a small MCP tool that calls back into Emacs, and a
+;; consult picker lists pinned, live and resumable sessions.
 
-;; Key bindings available in claude buffers:
+;; Key bindings for Claude Code:
 
-;; | Key           | Action                                                                     |
-;; |---------------+----------------------------------------------------------------------------|
-;; | =SPC a c=     | Launch Claude Code for the current project                                 |
-;; | =C-S-v=       | Paste clipboard image (saves to temp file via =pngpaste=, inserts path)    |
-;; | =C-<escape>=  | Send literal escape to the terminal (useful for dismissing Claude prompts) |
-;; | =S-<return>=  | Insert a literal newline without submitting (sent by ghostel's key encoder)   |
+;; | Key          | Action                                                                  |
+;; |--------------+-------------------------------------------------------------------------|
+;; | `SPC a c`    | Launch a new Claude Code session for the current project                |
+;; | `SPC a a`    | Pick a session (pinned, live, history); narrow `p`, `f`, `l`, `h`       |
+;; | `SPC a p`    | Pin or unpin this session                                               |
+;; | `SPC a f`    | Fork this session into a new buffer                                     |
+;; | `SPC a q`    | Quote-reply: paste the selected region into the prompt as a blockquote  |
+;; | `SPC a o`    | Open an artifact made in this session in the browser                    |
+;; | `C-c p/f/a`  | In the picker: toggle pin, fork, open artifact of the candidate         |
+;; | `C-S-v`      | Paste clipboard image (saves to temp file via `pngpaste`, inserts path) |
+;; | `C-<escape>` | Send literal escape to the terminal (useful for dismissing prompts)     |
+;; | `S-<return>` | Insert a literal newline without submitting (sent by ghostel)           |
 
 (package! aero-claude :localpackage
-  :commands (aero/claude)
+  :commands (aero/claude aero/claude-sessions aero/claude-toggle-pin
+             aero/claude-fork aero/claude-quote-reply aero/claude-artifacts)
   :init
   (aero-leader-def
-    "ac" 'aero/claude))
+    "ac" 'aero/claude
+    "aa" 'aero/claude-sessions
+    "ap" 'aero/claude-toggle-pin
+    "af" 'aero/claude-fork
+    "aq" 'aero/claude-quote-reply
+    "ao" 'aero/claude-artifacts))
 
 
 ;;; Shell / Terminal
