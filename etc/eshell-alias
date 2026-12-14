@@ -3,7 +3,7 @@ alias epoch date +%s
 alias cdp cd (project-root (project-current))
 alias g git $*
 alias la eza -laag --git $*
-alias nstart npm run start:live-reload
+alias nstart scripts/registry-token.sh yarn install && yarn start
 alias ddfix ddcloud tunnel stop; ddcloud tunnel start
 alias sup cd ~/src/smart-track/dev && docker-compose up -d; cd -
 alias sdown cd ~/src/smart-track/dev && docker-compose down; cd -
