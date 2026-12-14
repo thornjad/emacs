@@ -4373,12 +4373,14 @@ ORIG, TYPE, MESSAGE and ARGS are those of `display-warning'."
                               (search . " %i %-12:c")))
 
   ;; all agenda files
-  (org-agenda-files `(,(expand-file-name "todo.org" aero/roam-path)
-                      ,(expand-file-name "school_todo.org" aero/roam-path)
-                      ,(expand-file-name "log.org" aero/roam-path)
-                      ,(expand-file-name "ritual.org" aero/roam-path)
-                      ,(expand-file-name "holidays.org" aero/roam-path)
-                      ,(expand-file-name "notes_inbox.org" aero/roam-path)))
+  ;; school_todo.org is optional: a missing agenda file makes org prompt
+  (org-agenda-files (seq-filter #'file-exists-p
+                                `(,(expand-file-name "todo.org" aero/roam-path)
+                                  ,(expand-file-name "school_todo.org" aero/roam-path)
+                                  ,(expand-file-name "log.org" aero/roam-path)
+                                  ,(expand-file-name "ritual.org" aero/roam-path)
+                                  ,(expand-file-name "holidays.org" aero/roam-path)
+                                  ,(expand-file-name "notes_inbox.org" aero/roam-path))))
 
   ;; holidays I don't want to display
   (holiday-bahai-holidays nil)
