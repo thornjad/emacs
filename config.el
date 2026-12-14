@@ -6763,9 +6763,14 @@ equivalent to the list containing 16."
 ;; `eshell-mode-map' is rebuilt fresh the first time `eshell-mode' runs and any
 ;; earlier binding gets discarded.
 
+;; The GUI delivers Return as `<return>', which outranks `RET', so both must be
+;; bound. Shift-Return inserts a literal newline.
+
 (defun aero/eshell-ret-always-submits ()
-  (evil-collection-define-key 'insert 'eshell-mode-map (kbd "RET") 'eshell-send-input)
-  (evil-collection-define-key 'normal 'eshell-mode-map (kbd "RET") 'eshell-send-input))
+  (dolist (key (list (kbd "RET") (kbd "<return>")))
+    (evil-collection-define-key 'insert 'eshell-mode-map key 'eshell-send-input)
+    (evil-collection-define-key 'normal 'eshell-mode-map key 'eshell-send-input))
+  (evil-collection-define-key 'insert 'eshell-mode-map (kbd "S-<return>") 'newline))
 (add-hook 'eshell-first-time-mode-hook #'aero/eshell-ret-always-submits t)
 
 ;;;;; Eshell-syntax-highlighting
