@@ -391,6 +391,12 @@ directory or the filesystem root, as in a scratch buffer."
   (interactive)
   (aero/claude--start :root (aero/claude--default-root)))
 
+;;;###autoload
+(defun aero/claude-thornlog ()
+  "Launch a new Claude Code session in thornlog, whatever the current directory."
+  (interactive)
+  (aero/claude--start :root (expand-file-name "~/Documents/thornlog/")))
+
 ;;; Navigation and clipboard
 
 (defun aero/claude-jump-to-prompt ()

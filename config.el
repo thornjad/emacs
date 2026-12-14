@@ -6404,6 +6404,7 @@ equivalent to the list containing 16."
 ;; | Key          | Action                                                                  |
 ;; |--------------+-------------------------------------------------------------------------|
 ;; | `SPC a c`    | Launch a new Claude Code session for the current project                |
+;; | `SPC a t`    | Launch a new Claude Code session in thornlog from any directory         |
 ;; | `SPC a a`    | Pick a session (pinned, live, history); narrow `p`, `f`, `l`, `h`       |
 ;; | `SPC a p`    | Pin or unpin this session                                               |
 ;; | `SPC a f`    | Fork this session into a new buffer                                     |
@@ -6417,12 +6418,13 @@ equivalent to the list containing 16."
 ;; | `S-<return>` | Insert a literal newline without submitting (sent by ghostel)           |
 
 (package! aero-claude :localpackage
-  :commands (aero/claude aero/claude-sessions aero/claude-toggle-pin
+  :commands (aero/claude aero/claude-thornlog aero/claude-sessions aero/claude-toggle-pin
              aero/claude-fork aero/claude-quote-reply aero/claude-artifacts
              aero/claude-sleep aero/claude-sleep-idle)
   :init
   (aero-leader-def
     "ac" 'aero/claude
+    "at" 'aero/claude-thornlog
     "aa" 'aero/claude-sessions
     "ap" 'aero/claude-toggle-pin
     "af" 'aero/claude-fork
