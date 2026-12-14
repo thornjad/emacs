@@ -2965,7 +2965,11 @@ Includes left padding to match the gap on the right side of the modeline."
   "Displays the name and size of the current buffer in the mode-line.
 For org-roam nodes, displays the node title instead of the filename.
 Truncates long names to ensure other modeline segments remain visible."
-  (let* ((name (or aero/modeline--buffer-display-name (buffer-name)))
+  (let* ((name (if (and (bound-and-true-p aero/claude--id)
+                        (bound-and-true-p aero/claude--title))
+                   (format "[%s] %s" (aero/claude--project-name aero/claude--root)
+                           aero/claude--title)
+                 (or aero/modeline--buffer-display-name (buffer-name))))
          ;; reserve space for other segments
          (reserved-space 70)
          (available-width (- (window-width) reserved-space))
@@ -2991,6 +2995,12 @@ Truncates long names to ensure other modeline segments remain visible."
   "Displays the current value of `mode-line-process' in the mode-line."
   (when mode-line-process
     (list mode-line-process "  ")))
+
+(defun aero/modeline-segment-claude ()
+  "Displays the live Claude session summary from `aero-claude'."
+  (when (and (bound-and-true-p aero/claude--mode-string)
+             (not (string-empty-p aero/claude--mode-string)))
+    (list aero/claude--mode-string "  ")))
 
 (declare-function flymake--mode-line-counter "flymake")
 (defun aero/modeline-segment-flymake ()
@@ -3063,7 +3073,8 @@ Truncates long names to ensure other modeline segments remain visible."
 
                       ;; Right
                       (format-mode-line
-                       '((:eval (aero/modeline-segment-process))
+                       '((:eval (aero/modeline-segment-claude))
+                         (:eval (aero/modeline-segment-process))
                          (:eval (aero/modeline-segment-lsp))
                          (:eval (aero/modeline-segment-flymake))
                          (:eval (aero/modeline-segment-git-state))
@@ -3914,45 +3925,6 @@ Show status and update submodules."
 ;;;; Org helper functions
 
 ;; Before the actual package config, let's define some useful functions.
-(defun archive-buffer-closed-tasks ()
-  (interactive)
-  ;; org archives via the kill ring, and `current-kill' prefers the system
-  ;; clipboard, so a non-tree clipboard breaks the paste into the archive
-  (let ((interprogram-paste-function nil))
-    (org-map-entries
-     (lambda ()
-       (when (member (org-get-todo-state) org-done-keywords)
-         (org-archive-subtree-default)
-         ;; the archive alters the tree, so just go back to the top
-         (setq org-map-continue-from (point-min))))
-     nil 'file)))
-
-(defun trim-archive-entries ()
-  "Trim entries in the archive file older than 60 days."
-  (interactive)
-  (let ((archive-file (expand-file-name aero/thornlog-archive-file))
-        (interprogram-paste-function nil))
-    (when (file-exists-p archive-file)
-      (let ((cutoff-date (time-subtract (current-time) (days-to-time 60))))
-        (with-current-buffer (find-file-noselect archive-file)
-          (goto-char (point-min))
-          (while (not (eobp))
-            (when (and (org-at-heading-p)
-                       (let ((archive-time-str (org-entry-get (point) "ARCHIVE_TIME")))
-                         (and archive-time-str
-                              (time-less-p (org-read-date nil t archive-time-str) cutoff-date))))
-              (org-cut-subtree)
-              (org-back-to-heading t)
-              (outline-previous-heading))
-            (outline-next-heading)))
-        (save-buffer)))))
-
-(defun aero/org-archive-cleanup ()
-  "Archive closed tasks and trim archive entries."
-  (interactive)
-  (archive-buffer-closed-tasks)
-  (trim-archive-entries))
-
 (defun aero/org-collapse-entry-if-done ()
   "Collapse the current entry if it is marked as DONE."
   (when (member org-state '("DONE"))
@@ -6429,6 +6401,8 @@ equivalent to the list containing 16."
 ;; | `SPC a f`    | Fork this session into a new buffer                                     |
 ;; | `SPC a q`    | Quote-reply: paste the selected region into the prompt as a blockquote  |
 ;; | `SPC a o`    | Open an artifact made in this session in the browser                    |
+;; | `SPC a k`    | Sleep this session (kill buffer, stay resumable from the picker)        |
+;; | `SPC a K`    | Sleep every idle session (skips visible, working, or typed-in prompts)  |
 ;; | `C-c p/f/a`  | In the picker: toggle pin, fork, open artifact of the candidate         |
 ;; | `C-S-v`      | Paste clipboard image (saves to temp file via `pngpaste`, inserts path) |
 ;; | `C-<escape>` | Send literal escape to the terminal (useful for dismissing prompts)     |
@@ -6436,7 +6410,8 @@ equivalent to the list containing 16."
 
 (package! aero-claude :localpackage
   :commands (aero/claude aero/claude-sessions aero/claude-toggle-pin
-             aero/claude-fork aero/claude-quote-reply aero/claude-artifacts)
+             aero/claude-fork aero/claude-quote-reply aero/claude-artifacts
+             aero/claude-sleep aero/claude-sleep-idle)
   :init
   (aero-leader-def
     "ac" 'aero/claude
@@ -6444,7 +6419,9 @@ equivalent to the list containing 16."
     "ap" 'aero/claude-toggle-pin
     "af" 'aero/claude-fork
     "aq" 'aero/claude-quote-reply
-    "ao" 'aero/claude-artifacts))
+    "ao" 'aero/claude-artifacts
+    "ak" 'aero/claude-sleep
+    "aK" 'aero/claude-sleep-idle))
 
 
 ;;; Shell / Terminal
