@@ -6200,7 +6200,8 @@ equivalent to the list containing 16."
   :custom
   (browse-url-browser-function
    '((".*google.*maps.*" . browse-url-generic)
-     ("docs.google.com" . browse-url-generic)
+     ("\\(docs\\|drive\\|sheets\\|slides\\|forms\\|meet\\)\\.google\\.com" . browse-url-generic)
+     ("console\\.cloud\\.google\\.com" . browse-url-generic)
      (".*atlassian.com" . browse-url-generic)
      (".*atlassian.net" . browse-url-generic)
      ("github.com" . browse-url-generic)
@@ -6208,9 +6209,16 @@ equivalent to the list containing 16."
      ("melpa.org" . browse-url-generic)
      ("zoom.us" . browse-url-generic)
      ("t.co" . browse-url-generic)
-     ("twitter.com" . browse-url-generic)
      ("youtube.com" . browse-url-generic)
      (".*reddit.com" . browse-url-generic)
+     (".*slack\\.com" . browse-url-generic)
+     (".*figma\\.com" . browse-url-generic)
+     (".*launchdarkly\\.com" . browse-url-generic)
+     (".*pagerduty\\.com" . browse-url-generic)
+     (".*sentry\\.io" . browse-url-generic)
+     (".*linkedin\\.com" . browse-url-generic)
+     (".*slack-redir\\.net" . browse-url-generic)
+     ("\\`slack:" . browse-url-generic)
      ("." . eww-browse-url)))
 
   ;; MacOS needs its hand held to find the binary. Prefer Firefox Developer
