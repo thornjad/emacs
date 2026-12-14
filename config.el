@@ -2683,12 +2683,11 @@ Truncates long names to keep tab bar manageable."
                     (window-height . ,height)
                     (window-parameters . ((no-other-window . nil)))))))
 
-;; Put Eshell in bottom side window
+;; Open Eshell in the current window instead of a bottom side window
 
-(aero/configure-side-window
- :regex "e?shell\\*\\(?:<[[:digit:]]+>\\)?\\'"
- :side bottom
- :height 23)
+(add-to-list 'display-buffer-alist
+             '("e?shell\\*\\(?:<[[:digit:]]+>\\)?\\'"
+               (display-buffer-reuse-window display-buffer-same-window)))
 
 ;; Same for vterm
 
