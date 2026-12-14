@@ -365,3 +365,4 @@
 	path = lib/drones/ghostel
 	url = https://github.com/dakra/ghostel.git
 	ignore = untracked
+	no-makeinfo = ghostel.texi
