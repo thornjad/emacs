@@ -6529,6 +6529,19 @@ equivalent to the list containing 16."
 
 ;; aero-theme underlines `nobreak-space' to flag stray U+00A0 in prose; CLI
 ;; status lines (Claude Code's included) pad heavily with it, turning that
+;; `C-x' is in `ghostel-keymap-exceptions' so Emacs prefix commands keep
+;; working, which also means `C-x C-e' (`eval-last-sexp', which I never use in
+;; a terminal buffer) never reached Claude Code. `C-x C-e' is the readline-
+;; standard "edit command in $EDITOR" chord, so forward it to the terminal.
+;; `C-g' is the opposite: Claude Code also opens $EDITOR on it, and I kept
+;; hitting it by reflex from Emacs, so it is excepted below and stays
+;; `keyboard-quit' (and unbound in ~/.claude/keybindings.json, Chat context).
+(defun aero/ghostel-send-edit-in-editor ()
+  "Send the readline `C-x C-e' edit-in-editor chord to the terminal."
+  (interactive)
+  (ghostel-send-key "x" "ctrl")
+  (ghostel-send-key "e" "ctrl"))
+
 ;; into noise here, so ghostel buffers opt out.
 (defun aero/ghostel-disable-nobreak-highlight ()
   "Do not visually flag non-breaking spaces in ghostel buffers."
@@ -6537,10 +6550,11 @@ equivalent to the list containing 16."
 (package! ghostel :borg "dakra/ghostel" :defer t
   :commands (ghostel)
   :custom
-  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "M-x" "M-:" "C-\\" "C-<escape>"))
+  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "M-x" "M-:" "C-\\" "C-<escape>" "C-g"))
   :hook (ghostel-mode . aero/ghostel-disable-nobreak-highlight)
   :config
-  (define-key ghostel-mode-map (kbd "C-<escape>") #'aero/ghostel-send-escape))
+  (define-key ghostel-mode-map (kbd "C-<escape>") #'aero/ghostel-send-escape)
+  (define-key ghostel-mode-map (kbd "C-x C-e") #'aero/ghostel-send-edit-in-editor))
 
 ;; These are built-in to Ghostel but need separate config
 (package! ghostel-eshell :subpackage
