@@ -1,0 +1,7 @@
+# Blessed Emacs releases for bin/build/macos.zsh.
+#
+# One line per release: <tag> <commit sha the tag resolves to>
+# The build refuses any release not listed here, and refuses a listed tag
+# whose commit differs from the pin. To add one, see the message the build
+# prints for an unpinned release (or `bin/build/macos.zsh resolve`).
+emacs-31.1 a360712c9d272d950d8d8255ef74570f7e90b7d9

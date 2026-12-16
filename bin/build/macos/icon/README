@@ -1,0 +1,5 @@
+liquid-glass icon (Emacs glyph, macOS Tahoe) by leaferiksen, GPL-3.0.
+https://github.com/leaferiksen/emacs-liquid-glass-icon
+Copied from the d12frosted/homebrew-emacs-plus community icons.
+icon.icns is the legacy icon; Assets.car is the macOS 26 icon, selected
+through CFBundleIconName (see metadata.json, default name "Emacs").

@@ -1,0 +1,7 @@
+Patches from d12frosted/homebrew-emacs-plus (patches/emacs-31), vendored.
+Applied by default (EMACS_PATCHES):
+  fix-ns-scroll-crash       NS scroll crash, bug#81585
+  fix-ns-x-colors           refresh x-colors at NS window-system init
+Available, off by default:
+  system-appearance         ns-system-appearance-change-functions hook
+  round-undecorated-frame   undecorated-round frame parameter
