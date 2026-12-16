@@ -70,10 +70,6 @@
 	path = lib/drones/elfeed
 	url = https://github.com/skeeto/elfeed.git
 	ignore = untracked
-[submodule "elisp-autofmt"]
-	path = lib/drones/elisp-autofmt
-	url = https://codeberg.org/ideasman42/emacs-elisp-autofmt
-	ignore = untracked
 [submodule "elisp-refs"]
 	path = lib/drones/elisp-refs
 	url = https://github.com/Wilfred/elisp-refs.git

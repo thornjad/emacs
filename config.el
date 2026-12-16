@@ -5622,17 +5622,6 @@ Assumes it follows the default naming scheme."
 (package! package-lint :borg "purcell/package-lint"
   :commands (package-lint-current-buffer))
 
-;;;;; Elisp-autofmt
-
-;; Automatically format elisp code
-
-(package! elisp-autofmt :borg "codeberg.org/ideasman42/emacs-elisp-autofmt"
-  :commands (elisp-autofmt-buffer
-             elisp-autofmt-region)
-  :custom
-  (elisp-autofmt-cache-directory
-   (expand-file-name "elisp-autofmt-cache" aero-cache-dir)))
-
 ;;;;; El2md
 
 ;; Convert elisp files to markdown Readme files
