@@ -549,35 +549,81 @@ because it is a real prompt.")
         (puthash file (cons mtime info) aero/claude--meta-cache)
         (when info (cons mtime info))))))
 
-(defun aero/claude--transcript-titles ()
-  "Return a hash from session id to a title found in the transcripts.
-A latest custom-title (set by /rename or the desktop app) wins over the
-latest ai-title that Claude Code writes on its own."
-  (let ((custom (make-hash-table :test 'equal))
-        (auto (make-hash-table :test 'equal)))
+(defvar aero/claude--title-cache (make-hash-table :test 'equal)
+  "Per transcript file: (MTIME SIZE . TITLES), TITLES a list of (ID KIND TITLE).
+KIND is `custom' or `auto'. Lets a scan skip files unchanged since the last.")
+
+(defconst aero/claude--title-regexp
+  "\"(?:customTitle|aiTitle)\":\"(?:[^\"\\\\]|\\\\.)*\",\"sessionId\":\"[0-9a-f-]{36}\""
+  "Pattern matching a title record, for ripgrep.")
+
+(defun aero/claude--file-stamp (file)
+  "Return (MTIME . SIZE) of FILE, or nil."
+  (when-let* ((attrs (file-attributes file)))
+    (cons (float-time (file-attribute-modification-time attrs))
+          (file-attribute-size attrs))))
+
+(defun aero/claude--scan-titles (files)
+  "Scan FILES with ripgrep and store their title records in the cache."
+  (let ((per-file (make-hash-table :test 'equal)))
+    (dolist (f files) (puthash f nil per-file))
     (with-temp-buffer
       (let ((coding-system-for-read 'utf-8))
-        (when (zerop (call-process
-                      "rg" nil t nil "--no-filename" "--no-line-number" "-o"
-                      "--glob" "*.jsonl"
-                      "\"(?:customTitle|aiTitle)\":\"(?:[^\"\\\\]|\\\\.)*\",\"sessionId\":\"[0-9a-f-]{36}\""
-                      aero/claude--projects-dir))
-          (goto-char (point-min))
-          (while (not (eobp))
-            (when-let* ((rec (ignore-errors
-                               (json-parse-string
-                                (concat "{" (buffer-substring (line-beginning-position)
-                                                              (line-end-position))
-                                        "}")
-                                :object-type 'alist)))
-                        (id (alist-get 'sessionId rec)))
-              (if-let* ((title (alist-get 'customTitle rec)))
-                  (puthash id title custom)
-                (puthash id (alist-get 'aiTitle rec) auto)))
-            (forward-line 1)))))
+        (apply #'call-process "rg" nil t nil "--no-line-number" "-o" "--with-filename"
+               aero/claude--title-regexp "--" files))
+      (goto-char (point-min))
+      (while (re-search-forward
+              "^\\(.+?\\):\\(\"\\(?:customTitle\\|aiTitle\\)\":.*\\)$" nil t)
+        (let ((file (match-string 1)) (json (match-string 2)))
+          (when-let* ((rec (ignore-errors
+                             (json-parse-string (concat "{" json "}") :object-type 'alist)))
+                      (id (alist-get 'sessionId rec)))
+            (push (if-let* ((title (alist-get 'customTitle rec)))
+                      (list id 'custom title)
+                    (list id 'auto (alist-get 'aiTitle rec)))
+                  (gethash file per-file))))))
+    (maphash (lambda (file titles)
+               (when-let* ((stamp (aero/claude--file-stamp file)))
+                 (puthash file (cons (car stamp) (cons (cdr stamp) (nreverse titles)))
+                          aero/claude--title-cache)))
+             per-file)))
+
+(defun aero/claude--transcript-titles (files)
+  "Return a hash from session id to a title found in transcript FILES.
+A latest custom-title (set by /rename or the desktop app) wins over the
+latest ai-title that Claude Code writes on its own. Only files changed
+since the last call are scanned."
+  (aero/claude--scan-titles
+   (cl-remove-if (lambda (f)
+                   (let ((hit (gethash f aero/claude--title-cache))
+                         (stamp (aero/claude--file-stamp f)))
+                     (or (null stamp)
+                         (and hit (= (car hit) (car stamp)) (= (cadr hit) (cdr stamp))))))
+                 files))
+  (let ((custom (make-hash-table :test 'equal))
+        (auto (make-hash-table :test 'equal)))
+    (dolist (f files)
+      (dolist (rec (cddr (gethash f aero/claude--title-cache)))
+        (pcase-let ((`(,id ,kind ,title) rec))
+          (puthash id title (if (eq kind 'custom) custom auto)))))
     (maphash (lambda (id title) (unless (gethash id custom) (puthash id title custom)))
              auto)
     custom))
+
+(defun aero/claude--title-files (history)
+  "Return the transcripts to read titles from: HISTORY plus live and pinned ones.
+Only ids missing from HISTORY cost a directory glob."
+  (let ((files (copy-sequence history))
+        (known (make-hash-table :test 'equal)))
+    (dolist (f history) (puthash (file-name-base f) t known))
+    (dolist (id (append (mapcar (lambda (b) (buffer-local-value 'aero/claude--id b))
+                                (aero/claude--buffers))
+                        (plist-get (aero/claude--state) :pins)))
+      (unless (gethash id known)
+        (puthash id t known)
+        (when-let* ((f (aero/claude--jsonl id)))
+          (push f files))))
+    files))
 
 ;;; Busy detection
 
@@ -671,7 +717,8 @@ command, so take the cwd from the first record that has one."
 (defun aero/claude--sessions ()
   "Return all known sessions, ordered pinned, live, then history.
 Each is a plist with :id :title :root :mtime :pinned and :buffer."
-  (let* ((customs (aero/claude--transcript-titles))
+  (let* ((hist-files (aero/claude--history-files))
+         (customs (aero/claude--transcript-titles (aero/claude--title-files hist-files)))
          (seen (make-hash-table :test 'equal))
          live history)
     (dolist (buf (aero/claude--buffers))
@@ -692,7 +739,7 @@ Each is a plist with :id :title :root :mtime :pinned and :buffer."
                                               (file-attributes file)))
                                (float-time)))
                 live))))
-    (dolist (file (aero/claude--history-files))
+    (dolist (file hist-files)
       (let ((id (file-name-base file)))
         (unless (gethash id seen)
           (puthash id t seen)
@@ -888,7 +935,11 @@ The transcript scan runs only while some buffer lacks a title."
   (let ((untitled (cl-remove-if (lambda (b) (buffer-local-value 'aero/claude--title b))
                                 (aero/claude--buffers))))
     (when untitled
-      (let ((customs (aero/claude--transcript-titles)))
+      (let ((customs (aero/claude--transcript-titles
+                      (delq nil (mapcar (lambda (b)
+                                          (aero/claude--jsonl
+                                           (buffer-local-value 'aero/claude--id b)))
+                                        untitled)))))
         (dolist (buf untitled)
           (with-current-buffer buf
             (when-let* ((title (or (aero/claude--stored-title aero/claude--id)
