@@ -4,44 +4,49 @@
 EMACS ?= emacs
 EMACS_BUILD_DIR ?= ~/lib/emacs/
 
-macos: sync upgrade-emacs-macos init
+# default macOS install: build Emacs from source (see emacs-macos below)
+macos: sync emacs-macos init
+	@echo "Installed"
+
+# the Homebrew emacs-plus route, kept as an alternative
+macos-brew: sync upgrade-emacs-brew-macos init
 	@echo "Installed"
 
 linux: sync build-emacs-linux install-linux init
 	@echo "Installed"
 
-# required, emacs-plus handles the actual Emacs dependencies
-macos-reqs:
+# Homebrew emacs-plus targets: required, emacs-plus handles the actual Emacs dependencies
+macos-reqs-brew:
 	brew update
 	brew install coreutils git-delta tree-sitter
 	brew tap d12frosted/emacs-plus
 	brew trust --tap d12frosted/emacs-plus
 
-build-emacs-cask-stable: macos-reqs
+build-emacs-brew-cask-stable: macos-reqs-brew
 	brew install --cask emacs
 
-build-emacs-cask: macos-reqs
+build-emacs-brew-cask: macos-reqs-brew
 	brew install --cask emacs-nightly
 
 # Install Emacs.app to /Applications (use cp instead of ln because /Applications has sunlnk flag set by SIP/MDM on my work machine)
-install-emacs-macos:
+install-emacs-brew-macos:
 	rm -rf /Applications/Emacs.app || true
 	cp -r /opt/homebrew/opt/emacs-plus@31/Emacs.app /Applications/
 
-build-emacs-macos: macos-reqs
+build-emacs-brew-macos: macos-reqs-brew
 	brew install emacs-plus@31 --with-xwidgets --with-dbus
-	$(MAKE) install-emacs-macos
+	$(MAKE) install-emacs-brew-macos
 
 # for when libgccjit breaks every few months
-build-emacs-macos-minimal: macos-reqs
+build-emacs-brew-macos-minimal: macos-reqs-brew
 	brew install emacs-plus@31
-	$(MAKE) install-emacs-macos
+	$(MAKE) install-emacs-brew-macos
 
-remove-emacs-macos:
+remove-emacs-brew-macos:
 	brew uninstall emacs-plus@31 || true
 	brew uninstall emacs-plus@30 || true
 
-upgrade-emacs-macos: remove-emacs-macos build-emacs-macos
+upgrade-emacs-brew-macos: remove-emacs-brew-macos build-emacs-brew-macos
 
 clean-emacs-macos:
 	rm -rf /Applications/Emacs.app
