@@ -333,11 +333,32 @@ compile_step() {
   setup_env
   cd "$WORK"
   [[ -f Makefile ]] || die "not configured: run the configure step first"
+
+  # build number: Emacs picks 1 + the highest src/emacs-<version>.N it finds when it
+  # dumps, so a fresh tree always says "build 1". Keep a per-version count of
+  # builds outside the wiped state, and plant an empty marker file so the dump
+  # lands on the next number. Only a fresh tree dumps, so only then does it count.
+  local ver count=0 next=0 fresh=0
+  ver=$(sed -nE 's/^AC_INIT\(\[GNU Emacs\], \[([^]]+)\].*/\1/p' configure.ac | head -1)
+  [[ -n $ver ]] || die "could not read the Emacs version from configure.ac"
+  local counter=$BUILD_DIR/build-numbers/$ver
+  if ! ls src/emacs-$ver.<-> >/dev/null 2>&1; then
+    fresh=1
+    [[ -f $counter ]] && count=$(<"$counter")
+    next=$(( count + 1 ))
+    (( next > 1 )) && : > "src/emacs-$ver.$(( next - 1 ))"
+    log "Emacs $ver build number will be $next"
+  fi
+
   log "Compiling with $JOBS jobs (native compilation makes this slow)"
   gmake -j"$JOBS"
   log "Installing into nextstep/Emacs.app"
   gmake install
   [[ -d nextstep/Emacs.app ]] || die "nextstep/Emacs.app missing after gmake install"
+  if (( fresh )); then
+    mkdir -p "${counter:h}"
+    print -r -- "$next" > "$counter"
+  fi
 }
 
 plist_set() {
