@@ -76,6 +76,11 @@ The `:borg` recipe in `package!` takes an optional non-keyword target directly a
 
 `aero/borg-bulk-assimilate` is a temporary helper for the straight-to-Borg migration: it clones every declared-but-missing drone behind one prompt, shows the commit each landed on, then builds behind a second. It is removed when the migration ends.
 
+### Updating Drones
+- Never `git pull` inside a drone. With `pull.rebase` on, a pull from the detached pin rebases upstream commits into new local-only hashes. Pinning one breaks fresh clones with "not our ref".
+- Update with `git fetch` then `git checkout <remote commit>` in the drone, then `git add lib/drones/<name>` in the superproject.
+- `.githooks/check-drone-pins` (run by the pre-commit hook after `make borg-config`) rejects a staged pin that no remote branch contains. `make borg-config` also sets `pull.ff only` in every drone.
+
 ### Custom Functions and Macros
 Many helper functions are defined inline within the configuration, typically prefixed with `aero/`. Key examples:
 - `aero/keyboard-quit-context` - Enhanced quit behavior
