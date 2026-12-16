@@ -40,9 +40,10 @@ This is a single-file Emacs configuration:
 - `make graphviz` - Install graphviz (required for org-roam graph visualization)
 
 ### Emacs Installation (if needed)
-- `make macos` - Full MacOS installation with Emacs build
+- `make macos` - Full MacOS installation, building Emacs from source (GitHub mirror, no gnu.org, no Homebrew emacs-plus) via `bin/build/macos.zsh`; releases are pinned in `bin/build/macos/versions`
+- `make emacs-macos-build` - Build and stage the app in `~/lib/emacs/stage` without touching `/Applications`; `make emacs-macos-install` promotes it (refuses while Emacs runs); `make emacs-macos-clean` wipes the build tree (needed after a `brew upgrade` of gcc, libgccjit, tree-sitter or gnutls breaks the app)
+- `make macos-brew` - The old Homebrew emacs-plus route; its targets are `build-emacs-brew-macos`, `build-emacs-brew-cask`, etc.
 - `make linux` - Full Linux installation with Emacs build
-- Various Emacs build options: `build-emacs-macos`, `build-emacs-cask`, etc.
 
 ## Key Configuration Patterns
 

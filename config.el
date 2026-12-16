@@ -102,21 +102,29 @@
 
 ;;;;;; Installing Emacs on MacOS
 
-;; Unlike Linux, installing and running Emacs on MacOS can be flaky, so several
-;; installation options are provided. Use the one that works best on your
-;; machine.
+;; `make macos` builds Emacs from source and installs it to /Applications. The
+;; source comes from the GitHub mirror of the Emacs repository, so gnu.org is
+;; not needed, and each release is pinned to a reviewed commit in
+;; `bin/build/macos/versions`. The result is a self-contained, ad hoc signed
+;; Emacs.app with native compilation, XWidgets and D-Bus. The icon and the
+;; patches live in `bin/build/macos`, and `bin/build/macos.zsh` does the work,
+;; one step per `make emacs-macos-*` target.
 
-;; - `make build-emacs-macos`: This is the preferred option, installing the
-;; development version of Emacs with native compilation and XWidgets support. -
-;; `make build-emacs-macos-stable`: A fallback option, installing the mainline
-;; release version of Emacs, with native compilation and XWidgets support. -
-;; `make build-emacs-macos-minimal`: Same as `build-emacs-macos` but without
-;; native compilation. - `make build-emacs-macos-stable-minimal`: Same as
-;; `build-emacs-macos-stable` but without native compilation. - `make
-;; build-emacs-cask`: Install the standard Homebrew Cask `emacs-nightly`
-;; package, still cutting-edge but should be more stable than the previous
-;; options. - `make build-emacs-cask-stable`: The final fallback, the standard
-;; Homebrew Cask `emacs` package.
+;; - `make emacs-macos-build`: Everything except the install. The app is staged
+;;   in `~/lib/emacs/stage` and nothing outside `~/lib/emacs` is touched.
+;; - `make emacs-macos-install`: Copy the staged app to /Applications, move the
+;;   old one to `~/lib/emacs/backup`, and write `emacs` and `emacsclient`
+;;   wrappers to `~/.local/bin`. Refuses to run while Emacs is running.
+;; - `make emacs-macos-clean`: Delete the build tree. Run it before rebuilding
+;;   after a `brew upgrade` of a library Emacs links against (gcc, libgccjit,
+;;   tree-sitter, gnutls) breaks the app with "Library not loaded". A plain
+;;   rerun finds the build tree current and skips the compile.
+;; - `EMACS_REF` picks a release tag, `EMACS_SRC` builds from a local Emacs
+;;   source tree, and `EMACS_PATCHES` picks the patches ("none" for no patches).
+
+;; The older route through Homebrew's emacs-plus remains as `make macos-brew`.
+;; Its pieces carry a `brew` infix, such as `build-emacs-brew-macos` and
+;; `build-emacs-brew-cask`.
 
 ;;;; Local configuration
 
