@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# repo-local hooksPath replaces the global hooks, so each hook in this
+# directory is a symlink to this script: run repo-specific checks, then hand
+# over to the global hook of the same name.
+
+hook=$(basename "$0")
+dir=$(dirname "$(readlink -f "$0")")
+
+if [[ $hook == pre-commit ]]; then
+  "$dir/check-drone-pins" || exit 1
+fi
+
+global=$(git config --global --type=path core.hooksPath)
+[[ -n $global && -x $global/$hook ]] && exec "$global/$hook" "$@"
+exit 0

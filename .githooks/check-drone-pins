@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+# reject staged drone pins (gitlinks under lib/drones/) that no remote branch
+# contains. such a pin only exists in the local checkout, so fresh clones and
+# submodule updates fail on it with "not our ref".
+
+status=0
+while IFS=$'\t' read -r meta path; do
+  read -r _ newmode _ sha st <<<"$meta"
+  [[ $newmode == 160000 && $st != D* ]] || continue
+  [[ $path == lib/drones/* ]] || continue
+  if ! git -C "$path" cat-file -e "$sha^{commit}" 2>/dev/null; then
+    echo "ERROR: $path pin $sha is missing from the local checkout." >&2
+    status=1
+  elif [[ -z $(git -C "$path" for-each-ref --contains "$sha" refs/remotes) ]]; then
+    echo "ERROR: $path pin $sha is on no remote branch (not pushed upstream, or fetch first)." >&2
+    echo "  update drones with 'git fetch' and 'git checkout <remote commit>', never 'git pull'." >&2
+    status=1
+  fi
+done < <(git diff --cached --raw --no-renames)
+exit $status

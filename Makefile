@@ -70,6 +70,9 @@ borg-config:
 	git config diff.submodule log
 	git config status.submoduleSummary true
 	git config borg.drones-directory lib/drones
+	git config core.hooksPath .githooks
+	# a pull inside a drone rebases upstream commits into hashes the remote never had
+	git submodule foreach --quiet 'git config pull.rebase false && git config pull.ff only'
 
 # (re)generate autoloads for all Borg drones. This step is dependency-free and never compiles
 borg-autoloads:
