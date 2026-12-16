@@ -495,6 +495,101 @@ Uses pngpaste on macOS to extract the image from the system clipboard."
       (ghostel-send-string tmpfile)
       (message "Pasted image: %s" tmpfile))))
 
+;;; Hard-wrapped URLs
+
+;; the TUI wraps long text itself: it ends the row and starts the next one
+;; indented by the two-column gutter. ghostel sees two ordinary rows, not a soft
+;; wrap, so a long URL is split into two links and a copy carries the indent.
+;; a URL row counts as wrapped when the URL starts the row (after only a
+;; prompt or bullet marker) and runs to the right edge. a word-wrapped row can
+;; also end near the edge, but then the URL would not start the row.
+
+(defvar ghostel--term-cols)
+(declare-function ghostel--linkify "ghostel-links")
+
+(defconst aero/claude--blank "[:blank:]\u00a0"
+  "Character-class body for the blanks the TUI emits, NBSP included.")
+
+(defconst aero/claude--url-row-prefix-re
+  (format "\\`[❯●⏺•*>·%s-]*\\'" aero/claude--blank)
+  "Matches what may precede a URL that starts its row.")
+
+(defun aero/claude--row-full-p (width)
+  "Non-nil when WIDTH columns of text reach the right edge of the terminal."
+  (and ghostel--term-cols (>= width (- ghostel--term-cols 2))))
+
+(defun aero/claude--link-hard-wraps (bounds)
+  "Make URLs hard-wrapped across rows one link, near BOUNDS.
+Runs after `ghostel--detect-urls', which returns BOUNDS, and returns them."
+  (when (and bounds ghostel--term-cols (aero/claude--buffer-p (current-buffer)))
+    (let ((inhibit-read-only t)
+          (inhibit-modification-hooks t)
+          (blank-eol (format "[%s]*$" aero/claude--blank))
+          (cont-re (format "[%s]\\{1,2\\}\\([^%s\n]+\\)"
+                           aero/claude--blank aero/claude--blank)))
+      (save-excursion
+        (goto-char (car bounds))
+        (forward-line -4)
+        (while (re-search-forward
+                (format "https?://[^%s\n]+" aero/claude--blank)
+                (save-excursion (goto-char (cdr bounds)) (forward-line 4) (point))
+                t)
+          (let ((frags (list (cons (match-beginning 0) (match-end 0))))
+                (uri (match-string-no-properties 0))
+                (go (and (string-match-p
+                          aero/claude--url-row-prefix-re
+                          (buffer-substring-no-properties
+                           (line-beginning-position) (match-beginning 0)))
+                         t)))
+            (while (and go (looking-at blank-eol)
+                        (aero/claude--row-full-p
+                         (string-width (buffer-substring-no-properties
+                                        (line-beginning-position) (point)))))
+              (forward-line 1)
+              (if (looking-at cont-re)
+                  (progn (push (cons (match-beginning 1) (match-end 1)) frags)
+                         (setq uri (concat uri (match-string-no-properties 1)))
+                         (goto-char (match-end 1)))
+                (setq go nil)))
+            (when (cdr frags)
+              (when (string-match "[.,;:!?)>'\"]+\\'" uri)
+                (let ((cut (min (- (length uri) (match-beginning 0))
+                                (1- (- (cdar frags) (caar frags))))))
+                  (setq uri (substring uri 0 (- (length uri) cut)))
+                  (setf (cdar frags) (- (cdar frags) cut))))
+              (ghostel--linkify (nreverse frags) uri uri))))))
+    bounds))
+
+(advice-add 'ghostel--detect-urls :filter-return #'aero/claude--link-hard-wraps)
+
+(defun aero/claude--unwrap-copy (text)
+  "Return TEXT, copied from a Claude buffer, without the TUI's gutter indent.
+A URL row the TUI hard-wrapped is joined to its continuation."
+  (let ((gutter (format "\\`[%s]\\{1,2\\}" aero/claude--blank))
+        (trail (format "[%s]+" aero/claude--blank))
+        (url-row (format "\\`[❯●⏺•*>·-]?[%s]*https?://[^%s]*\\'"
+                         aero/claude--blank aero/claude--blank))
+        out)
+    (dolist (line (split-string text "\n"))
+      (let* ((indented (string-match gutter line))
+             (body (if indented (substring line (match-end 0)) line))
+             (prev (car out))
+             (prev-trim (and prev (string-trim-right prev trail))))
+        (if (and indented prev-trim
+                 (string-match-p url-row prev-trim)
+                 (aero/claude--row-full-p (string-width prev-trim)))
+            (setcar out (concat prev-trim body))
+          (push body out))))
+    (string-join (nreverse out) "\n")))
+
+(defun aero/claude--clean-copy-advice (args)
+  "Filter-args advice: unwrap ARGS' text when copying from a Claude buffer."
+  (if (aero/claude--buffer-p (current-buffer))
+      (list (aero/claude--unwrap-copy (car args)))
+    args))
+
+(advice-add 'ghostel--clean-copy-text :filter-args #'aero/claude--clean-copy-advice)
+
 ;;; Quote reply
 
 (defconst aero/claude--blank-re "[ \t\n ]+"
