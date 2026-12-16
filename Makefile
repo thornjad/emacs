@@ -46,6 +46,41 @@ upgrade-emacs-macos: remove-emacs-macos build-emacs-macos
 clean-emacs-macos:
 	rm -rf /Applications/Emacs.app
 
+# Build Emacs.app from source (GitHub mirror, no Homebrew emacs-plus). See bin/build/macos.zsh for
+# the steps and variables: EMACS_REF, EMACS_SRC (local source tree), EMACS_PATCHES, EMACS_BUILD_DIR.
+# emacs-macos-build never touches /Applications; it stages the app in $(EMACS_BUILD_DIR)/stage.
+export EMACS_BUILD_DIR EMACS_REF EMACS_SRC EMACS_PATCHES EMACS_JOBS
+MACOS_BUILD = ./bin/build/macos.zsh
+
+.PHONY: emacs-macos emacs-macos-build emacs-macos-resolve emacs-macos-deps emacs-macos-fetch \
+	emacs-macos-patch emacs-macos-configure emacs-macos-compile emacs-macos-bundle \
+	emacs-macos-install emacs-macos-clean
+emacs-macos:
+	$(MACOS_BUILD) all
+emacs-macos-build:
+	$(MACOS_BUILD) build
+emacs-macos-resolve:
+	$(MACOS_BUILD) resolve
+emacs-macos-deps:
+	$(MACOS_BUILD) deps
+emacs-macos-fetch:
+	$(MACOS_BUILD) fetch
+emacs-macos-patch:
+	$(MACOS_BUILD) patch
+emacs-macos-configure:
+	$(MACOS_BUILD) configure
+emacs-macos-compile:
+	$(MACOS_BUILD) compile
+emacs-macos-bundle:
+	$(MACOS_BUILD) bundle
+emacs-macos-install:
+	$(MACOS_BUILD) install
+# wipe the build tree so the next emacs-macos recompiles from scratch. Needed after upgrading brew
+# libraries Emacs links against (gcc, libgccjit, tree-sitter, gnutls), which breaks the installed
+# app with "Library not loaded"; a plain rerun would find the build tree current and do nothing
+emacs-macos-clean:
+	$(MACOS_BUILD) clean
+
 build-emacs-linux:
 	./bin/build/linux.zsh
 
