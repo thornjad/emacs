@@ -12,4 +12,6 @@ To get started with Emacs, I highly recommend the distribution responsible for h
 
 My configuration lives in plain Emacs Lisp, mainly in [[./config.el][config.el]].
 
+I build Emacs from source, all run from the Makefile. On MacOS, it works similarly to homebrew-emacs-plus, whereas on Linux it's more of a heap of compile flags. Both versions handle dependencies from homebrew and apt (respectively).
+
 If you found my configuration useful, [[https://buymeacoffee.com/jademichaelthornton][buy me a coffee!]]
