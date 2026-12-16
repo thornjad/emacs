@@ -3738,9 +3738,6 @@ for instant updates with no idle timer dependency."
   (defun aero/truncate-lines-off () (toggle-truncate-lines -1))
   (add-hook 'magit-status-mode-hook #'aero/truncate-lines-off)
 
-  (defun aero/magit-switch-to-diff () (other-window 1))
-  (advice-add 'magit-diff :after #'aero/magit-switch-to-diff)
-
   (defun aero/magit-diff-default-branch (&optional args)
     "Show diff of default branch to working tree."
     (interactive (list (magit-diff-arguments)))
