@@ -6532,8 +6532,6 @@ equivalent to the list containing 16."
   (interactive)
   (ghostel-send-key "escape"))
 
-;; aero-theme underlines `nobreak-space' to flag stray U+00A0 in prose; CLI
-;; status lines (Claude Code's included) pad heavily with it, turning that
 ;; `C-x' is in `ghostel-keymap-exceptions' so Emacs prefix commands keep
 ;; working, which also means `C-x C-e' (`eval-last-sexp', which I never use in
 ;; a terminal buffer) never reached Claude Code. `C-x C-e' is the readline-
@@ -6547,6 +6545,8 @@ equivalent to the list containing 16."
   (ghostel-send-key "x" "ctrl")
   (ghostel-send-key "e" "ctrl"))
 
+;; aero-theme underlines `nobreak-space' to flag stray U+00A0 in prose; CLI
+;; status lines (Claude Code's included) pad heavily with it, turning that
 ;; into noise here, so ghostel buffers opt out.
 (defun aero/ghostel-disable-nobreak-highlight ()
   "Do not visually flag non-breaking spaces in ghostel buffers."
