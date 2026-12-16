@@ -1,0 +1,2 @@
+# vendored patches must stay byte-exact; context lines end in whitespace
+bin/build/macos/patches/*.patch -whitespace
