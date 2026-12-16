@@ -6417,6 +6417,7 @@ equivalent to the list containing 16."
 ;; | `SPC a o`    | Open an artifact made in this session in the browser                    |
 ;; | `SPC a k`    | Sleep this session (kill buffer, stay resumable from the picker)        |
 ;; | `SPC a K`    | Sleep every idle session (skips visible, working, or typed-in prompts)  |
+;; | `SPC a l`    | Session list buffer: Pinned/Live/History, RET open, C-RET other window  |
 ;; | `C-c p/f/a`  | In the picker: toggle pin, fork, open artifact of the candidate         |
 ;; | `C-S-v`      | Paste clipboard image (saves to temp file via `pngpaste`, inserts path) |
 ;; | `C-<escape>` | Send literal escape to the terminal (useful for dismissing prompts)     |
@@ -6425,12 +6426,13 @@ equivalent to the list containing 16."
 (package! aero-claude :localpackage
   :commands (aero/claude aero/claude-thornlog aero/claude-sessions aero/claude-toggle-pin
              aero/claude-fork aero/claude-quote-reply aero/claude-artifacts
-             aero/claude-sleep aero/claude-sleep-idle)
+             aero/claude-sleep aero/claude-sleep-idle aero/claude-list)
   :init
   (aero-leader-def
     "ac" 'aero/claude
     "at" 'aero/claude-thornlog
     "aa" 'aero/claude-sessions
+    "al" 'aero/claude-list
     "ap" 'aero/claude-toggle-pin
     "af" 'aero/claude-fork
     "aq" 'aero/claude-quote-reply

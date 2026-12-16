@@ -38,6 +38,7 @@
 (require 'cl-lib)
 (require 'subr-x)
 (require 'ghostel)
+(require 'magit-section)
 (declare-function project-root "project")
 (declare-function evil-local-set-key "evil-core")
 (declare-function evil-insert-state "evil-states")
@@ -878,7 +879,8 @@ not empty."
 (defun aero/claude--sleep (buf)
   "Kill BUF without asking, leaving its session resumable."
   (let ((kill-buffer-query-functions nil))
-    (kill-buffer buf)))
+    (kill-buffer buf))
+  (run-with-idle-timer 0 nil #'aero/claude-list-nudge))
 
 (defun aero/claude--sleep-pass ()
   "Sleep stale sessions, then the least recently used while over the cap."
@@ -1036,16 +1038,21 @@ Skips sessions that are visible, working or have text typed in the prompt."
 
 (defun aero/claude--annotate (cand)
   "Return the annotation for candidate CAND."
-  (let ((s (get-text-property 0 'aero-claude-sess cand)))
-    (propertize
-     (format "  %s  %s%s%s%s%s"
-             (aero/claude--project-name (plist-get s :root))
-             (aero/claude--age (plist-get s :mtime))
-             (if (plist-get s :forked) "  ⑂ fork" "")
-             (if (plist-get s :buffer) "  ●" "")
-             (if (plist-get s :busy) "  working" "")
-             (if (plist-get s :unseen) "  ✓ done" ""))
-     'face 'completions-annotations)))
+  ;; only glyphs the default font covers: fallback fonts have taller line boxes
+  (let* ((s (get-text-property 0 'aero-claude-sess cand))
+         (str (format "  %s  %s%s%s%s%s"
+                      (aero/claude--project-name (plist-get s :root))
+                      (aero/claude--age (plist-get s :mtime))
+                      (if (plist-get s :forked) "  fork" "")
+                      (if (plist-get s :buffer) "  •" "")
+                      (if (plist-get s :busy)
+                          (concat "  " (propertize "working" 'face 'warning))
+                        "")
+                      (if (plist-get s :unseen)
+                          (concat "  " (propertize "done" 'face 'success))
+                        ""))))
+    (add-face-text-property 0 (length str) 'completions-annotations t str)
+    str))
 
 (defun aero/claude--group (cand transform)
   "Return the group title of CAND, or CAND itself when TRANSFORM is non-nil."
@@ -1066,8 +1073,20 @@ Skips sessions that are visible, working or have text typed in the prompt."
       (?h (not (plist-get s :buffer)))
       (_ t))))
 
-(defun aero/claude--open (sess)
-  "Switch to the live buffer of SESS, or resume it in a new buffer."
+(defun aero/claude--other-window ()
+  "Return a window other than the selected one, splitting when none exists."
+  (let ((cur (selected-window)))
+    (or (cl-find-if (lambda (w) (and (not (eq w cur))
+                                     (not (window-dedicated-p w))
+                                     (not (window-minibuffer-p w))))
+                    (window-list))
+        (split-window-right))))
+
+(defun aero/claude--open (sess &optional other-window)
+  "Switch to the live buffer of SESS, or resume it in a new buffer.
+With OTHER-WINDOW non-nil, show it in another window."
+  (when other-window
+    (select-window (aero/claude--other-window)))
   (if-let* ((buf (plist-get sess :buffer)))
       (switch-to-buffer buf)
     (aero/claude--start :root (plist-get sess :root)
@@ -1083,7 +1102,6 @@ C-c p toggles the pin, C-c f forks and C-c a opens an artifact in the
 browser. INITIAL and NARROW restore input and narrowing after an action."
   (interactive)
   (require 'consult)
-  (aero/claude-sync-desktop-pins)
   (let* ((cands (mapcar #'aero/claude--candidate (aero/claude--sessions)))
          (aero/claude--picker-action nil)
          (cand (consult--read
@@ -1109,6 +1127,319 @@ browser. INITIAL and NARROW restore input and narrowing after an action."
       ('fork (aero/claude--fork sess))
       ('artifacts (aero/claude--open-artifacts (plist-get sess :id)))
       (_ (aero/claude--open sess)))))
+
+;;; Session list buffer
+
+(defconst aero/claude-list-buffer-name "*Claude sessions*"
+  "Name of the session list buffer.")
+
+(defcustom aero/claude-list-idle-seconds 300
+  "Idle seconds between background refreshes of a visible session list."
+  :type 'integer
+  :group 'aero)
+
+(defconst aero/claude-list--name-width 52
+  "Width of the title column in the session list.")
+
+(defvar aero/claude-list--timer nil "Idle timer refreshing the session list.")
+
+(defvar-local aero/claude-list--sessions nil
+  "Hash table mapping session id to its plist, for the rows now shown.")
+(defvar-local aero/claude-list--hash nil
+  "Hash of the last rendered session data, to skip identical redraws.")
+(defvar-local aero/claude-list--was-visible nil
+  "Whether the list was visible at the last visibility check.")
+
+(defvar aero/claude-list-mode-map
+  (let ((map (make-sparse-keymap)))
+    (set-keymap-parent map magit-section-mode-map)
+    (define-key map (kbd "RET") #'aero/claude-list-open)
+    (define-key map (kbd "C-<return>") #'aero/claude-list-open-other-window)
+    (define-key map (kbd "P") #'aero/claude-list-pin)
+    (define-key map (kbd "f") #'aero/claude-list-fork)
+    (define-key map (kbd "a") #'aero/claude-list-artifacts)
+    (define-key map (kbd "K") #'aero/claude-list-sleep)
+    (define-key map (kbd "g") #'revert-buffer)
+    map)
+  "Keymap for `aero/claude-list-mode'.")
+
+(define-derived-mode aero/claude-list-mode magit-section-mode "Claude"
+  "Major mode listing Claude Code sessions, grouped Pinned, Live and History.
+\\{aero/claude-list-mode-map}"
+  :group 'aero
+  (setq-local revert-buffer-function #'aero/claude-list--revert
+              truncate-lines t
+              header-line-format
+              " RET open   C-RET other window   P pin   f fork   a artifacts   K sleep   gr refresh")
+  (add-hook 'window-buffer-change-functions #'aero/claude-list--on-visible)
+  (add-hook 'window-selection-change-functions #'aero/claude-list--on-visible))
+
+(with-eval-after-load 'evil
+  (declare-function evil-set-initial-state "evil-core")
+  (declare-function evil-define-key* "evil-core")
+  (evil-set-initial-state 'aero/claude-list-mode 'normal)
+  (evil-define-key* 'normal aero/claude-list-mode-map
+    (kbd "RET") #'aero/claude-list-open
+    (kbd "C-<return>") #'aero/claude-list-open-other-window
+    "P" #'aero/claude-list-pin
+    "f" #'aero/claude-list-fork
+    "a" #'aero/claude-list-artifacts
+    "K" #'aero/claude-list-sleep
+    "gr" #'revert-buffer))
+
+(defun aero/claude-list--row (sess)
+  "Return the display line for session plist SESS."
+  (let* ((buf (plist-get sess :buffer))
+         (title (truncate-string-to-width
+                 (or (plist-get sess :title) "") aero/claude-list--name-width nil nil "…"))
+         (line (format "%s %s  %-18s %4s"
+                       (if buf "•" " ")
+                       (string-pad title aero/claude-list--name-width)
+                       (truncate-string-to-width
+                        (aero/claude--project-name (plist-get sess :root)) 18 nil nil "…")
+                       (aero/claude--age (plist-get sess :mtime)))))
+    (concat line
+            (if (plist-get sess :forked) "  fork" "")
+            (if (plist-get sess :busy) (concat "  " (propertize "working" 'face 'warning)) "")
+            (if (plist-get sess :unseen) (concat "  " (propertize "done" 'face 'success)) ""))))
+
+(defun aero/claude-list--insert-group (type label sessions)
+  "Insert a group section TYPE titled LABEL holding SESSIONS."
+  (when sessions
+    (magit-insert-section (claude-group type)
+      (magit-insert-heading (format "%s (%d)" label (length sessions)))
+      (dolist (sess sessions)
+        (let ((id (plist-get sess :id)))
+          (puthash id sess aero/claude-list--sessions)
+          (magit-insert-section (claude-session id)
+            (insert (aero/claude-list--row sess) "\n"))))
+      (insert "\n"))))
+
+(defun aero/claude-list--render (sessions)
+  "Erase the buffer and draw SESSIONS."
+  (let* ((inhibit-read-only t)
+         (live (cl-count-if (lambda (s) (plist-get s :buffer)) sessions))
+         (working (cl-count-if (lambda (s) (plist-get s :busy)) sessions))
+         (done (cl-count-if (lambda (s) (plist-get s :unseen)) sessions))
+         (pinned (cl-remove-if-not (lambda (s) (plist-get s :pinned)) sessions))
+         (rest (cl-remove-if (lambda (s) (plist-get s :pinned)) sessions))
+         (attached (cl-remove-if-not (lambda (s) (plist-get s :buffer)) rest))
+         (history (cl-remove-if (lambda (s) (plist-get s :buffer)) rest)))
+    (erase-buffer)
+    (setq aero/claude-list--sessions (make-hash-table :test 'equal))
+    (magit-insert-section (claude-root)
+      (magit-insert-heading
+        (format "Claude sessions: %d attached of %d%s%s" live aero/claude-live-cap
+                (if (> working 0) (format ", %d working" working) "")
+                (if (> done 0) (format ", %d done" done) "")))
+      (aero/claude-list--insert-group 'pinned "Pinned" pinned)
+      (aero/claude-list--insert-group 'live "Live" attached)
+      (aero/claude-list--insert-group 'history "History" history))))
+
+(defun aero/claude-list--digest (sessions)
+  "Return a value that changes when what SESSIONS would draw changes."
+  (sxhash-equal
+   (mapcar (lambda (s)
+             (list (plist-get s :id) (plist-get s :title) (plist-get s :pinned)
+                   (plist-get s :forked) (plist-get s :busy) (plist-get s :unseen)
+                   (and (plist-get s :buffer) (buffer-name (plist-get s :buffer)))
+                   (aero/claude--age (plist-get s :mtime))))
+           sessions)))
+
+(defun aero/claude-list--save-positions ()
+  "Return per-window point and scroll state for a later restore.
+Each entry is (WINDOW IDENT REL ABOVE LINE COL): the section identity and
+position in it, screen lines above point, and the plain line and column as
+a fallback. A buffer shown nowhere gets one entry with a nil window."
+  (mapcar
+   (lambda (win)
+     (save-excursion
+       (goto-char (if win (window-point win) (point)))
+       (let ((sec (magit-current-section)))
+         (list win
+               (and sec (magit-section-ident sec))
+               (and sec (magit-section-get-relative-position sec))
+               (if win (count-screen-lines (window-start win) (window-point win) nil win) 0)
+               (line-number-at-pos)
+               (current-column)))))
+   (or (get-buffer-window-list (current-buffer) nil t)
+       (list nil))))
+
+(defun aero/claude-list--position-of (ident rel)
+  "Return the buffer position for section IDENT plus REL line and column."
+  (when-let* ((sec (and ident (magit-get-section ident))))
+    (save-excursion
+      (goto-char (oref sec start))
+      (when rel
+        (ignore-errors (forward-line (car rel)) (forward-char (cadr rel))))
+      (point))))
+
+(defun aero/claude-list--line-position (line col)
+  "Return the position of LINE and COL, clamped to the buffer."
+  (save-excursion
+    (goto-char (point-min))
+    (forward-line (1- line))
+    (move-to-column col)
+    (point)))
+
+(defun aero/claude-list--restore-positions (saved)
+  "Put point and scroll back from SAVED, as returned by the save function.
+A section that still exists keeps point on itself. One that is gone, such
+as a session that moved group or left the list, keeps its line number."
+  (dolist (entry saved)
+    (pcase-let* ((`(,win ,ident ,rel ,above ,line ,col) entry)
+                 (target (or (aero/claude-list--position-of ident rel)
+                             (aero/claude-list--line-position line col))))
+      (if (and win (window-live-p win))
+          (progn (set-window-point win target)
+                 (set-window-start win (save-excursion
+                                         (goto-char target)
+                                         (forward-line (- above))
+                                         (point))
+                                   t))
+        (goto-char target)))))
+
+(defun aero/claude-list-refresh (&optional force)
+  "Redraw the session list when sessions changed, or always with FORCE.
+Never selects a window, and keeps point and scroll by section identity."
+  (when-let* ((buf (get-buffer aero/claude-list-buffer-name)))
+    (with-current-buffer buf
+      (let* ((sessions (aero/claude--sessions))
+             (digest (aero/claude-list--digest sessions)))
+        (when (or force (not (equal digest aero/claude-list--hash)))
+          (let ((saved (aero/claude-list--save-positions)))
+            (aero/claude-list--render sessions)
+            (setq aero/claude-list--hash digest)
+            (aero/claude-list--restore-positions saved)
+            (set-buffer-modified-p nil)))))))
+
+(defun aero/claude-list--revert (&rest _)
+  "Refresh the list from `revert-buffer'."
+  (aero/claude-sync-desktop-pins)
+  (aero/claude-list-refresh t))
+
+(defun aero/claude-list-nudge ()
+  "Refresh the session list right now if it is visible."
+  (when (aero/claude-list--visible-p)
+    (with-demoted-errors "aero-claude list: %S"
+      (aero/claude-list-refresh))))
+
+(defun aero/claude-list--visible-p ()
+  "Return non-nil if the session list buffer is shown in some window."
+  (and (get-buffer aero/claude-list-buffer-name)
+       (get-buffer-window aero/claude-list-buffer-name t)))
+
+(defun aero/claude-list--on-visible (&rest _)
+  "Refresh the list when it has just become visible."
+  (when-let* ((buf (get-buffer aero/claude-list-buffer-name)))
+    (let ((visible (and (get-buffer-window buf t) t)))
+      (with-current-buffer buf
+        (let ((was aero/claude-list--was-visible))
+          (setq aero/claude-list--was-visible visible)
+          (when (and visible (not was))
+            (run-with-idle-timer 0 nil #'aero/claude-list-refresh)))))))
+
+(defun aero/claude-list--idle-refresh ()
+  "Refresh a visible session list from the idle timer."
+  (when (aero/claude-list--visible-p)
+    (with-demoted-errors "aero-claude list: %S"
+      (aero/claude-list-refresh))))
+
+(defun aero/claude-list--ensure-timer ()
+  "Start the idle refresh timer if not already running."
+  (unless (timerp aero/claude-list--timer)
+    (setq aero/claude-list--timer
+          (run-with-idle-timer aero/claude-list-idle-seconds t
+                               #'aero/claude-list--idle-refresh))))
+
+(defun aero/claude-list--session ()
+  "Return the session plist at point, or signal a `user-error'."
+  (let ((sec (magit-current-section)))
+    (or (and sec (eq (oref sec type) 'claude-session)
+             (gethash (oref sec value) aero/claude-list--sessions))
+        (user-error "No session at point"))))
+
+(defun aero/claude-list-open ()
+  "Open the session at point in the current window."
+  (interactive)
+  (aero/claude--open (aero/claude-list--session)))
+
+(defun aero/claude-list-open-other-window ()
+  "Open the session at point in another window."
+  (interactive)
+  (aero/claude--open (aero/claude-list--session) t))
+
+(defun aero/claude-list-pin ()
+  "Toggle the pin on the session at point."
+  (interactive)
+  (let ((sess (aero/claude-list--session)))
+    (message "%s %s" (if (aero/claude--toggle-pin (plist-get sess :id)) "Pinned" "Unpinned")
+             (plist-get sess :title))
+    (aero/claude-list-refresh t)))
+
+(defun aero/claude-list-fork ()
+  "Fork the session at point into a new buffer."
+  (interactive)
+  (let ((sess (aero/claude-list--session)))
+    (aero/claude--fork sess)))
+
+(defun aero/claude-list-artifacts ()
+  "Open an artifact of the session at point in the browser."
+  (interactive)
+  (aero/claude--open-artifacts (plist-get (aero/claude-list--session) :id)))
+
+(defun aero/claude-list--sleep-targets ()
+  "Return the sessions to sleep: those in the region or group, else at point."
+  (let ((secs (or (magit-region-sections 'claude-session t)
+                  (when-let* ((sec (magit-current-section)))
+                    (if (eq (oref sec type) 'claude-group)
+                        (oref sec children)
+                      (list sec))))))
+    (delq nil
+          (mapcar (lambda (sec)
+                    (and (eq (oref sec type) 'claude-session)
+                         (gethash (oref sec value) aero/claude-list--sessions)))
+                  secs))))
+
+(defun aero/claude-list-sleep ()
+  "Kill the Emacs buffer of the session at point, keeping it resumable.
+Acts on every session in the region or on the group at point. A working
+session, or one with text typed in its prompt, asks first when it is the
+single target and is skipped in a bulk action."
+  (interactive)
+  (let* ((targets (aero/claude-list--sleep-targets))
+         (bulk (> (length targets) 1))
+         (slept 0) (kept 0))
+    (unless targets (user-error "No session at point"))
+    (dolist (sess targets)
+      (let ((buf (plist-get sess :buffer)))
+        (cond ((not (buffer-live-p buf))
+               (unless bulk (user-error "%s has no Emacs buffer" (plist-get sess :title))))
+              ((or (aero/claude--sleepable-p buf)
+                   (and (not bulk)
+                        (y-or-n-p (format "%s is busy, visible or has typed text. Kill buffer? "
+                                          (plist-get sess :title)))))
+               (aero/claude--sleep buf)
+               (cl-incf slept))
+              (t (cl-incf kept)))))
+    (aero/claude--update-mode-string)
+    (aero/claude-list-refresh t)
+    (message "Slept %d session%s%s" slept (if (= slept 1) "" "s")
+             (if (> kept 0) (format ", kept %d" kept) ""))))
+
+;;;###autoload
+(defun aero/claude-list ()
+  "Show the Claude session list in the current window."
+  (interactive)
+  (let ((buf (get-buffer-create aero/claude-list-buffer-name)))
+    (with-current-buffer buf
+      (unless (derived-mode-p 'aero/claude-list-mode)
+        (aero/claude-list-mode))
+      ;; marked visible first so the visibility hook does not refresh a second time
+      (setq aero/claude-list--was-visible t))
+    (switch-to-buffer buf)
+    (aero/claude-list--ensure-timer)
+    (aero/claude-list-refresh t)))
 
 (provide 'aero-claude)
 
