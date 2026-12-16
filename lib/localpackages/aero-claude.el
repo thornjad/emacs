@@ -12,6 +12,8 @@
 ;;   sessions and resumable history, with narrowing keys p, l and h.
 ;; - `aero/claude-quote-reply' pastes the selected text as a blockquote.
 ;; - `aero/claude-fork' forks a session (--resume ID --fork-session).
+;; - /clear starts a new session id inside the same process; a SessionStart hook
+;;   (see "Rebinding after /clear") repoints the buffer at it.
 ;; - sessions sleep (buffer killed, transcript kept, resumable from the picker)
 ;;   after `aero/claude-sleep-idle-seconds' untouched, or oldest first while
 ;;   more than `aero/claude-live-cap' are live. never a session that is visible,
@@ -75,6 +77,14 @@ punctuation. Never retitle the session afterwards."
 (defvar-local aero/claude--id nil "Session id (uuid) of this Claude buffer.")
 (defvar-local aero/claude--root nil "Directory this Claude session runs in.")
 (defvar-local aero/claude--title nil "Title of this Claude session, or nil.")
+(defvar-local aero/claude--launch-id nil
+  "Session id this buffer's `claude' process was launched with.
+Fixed for the life of the process: it is `CLAUDE_EMACS_ID' in the
+process environment, which the MCP helper and the rebind hook report back.
+`aero/claude--id' starts equal to it but moves when /clear starts a new
+session; see `aero/claude-rebind'.")
+(defvar-local aero/claude--named-at-launch nil
+  "Non-nil if the session was launched with the naming prompt.")
 (defvar-local aero/claude--file nil "Cached transcript file of this Claude buffer.")
 (defvar-local aero/claude--started nil "Float time this Claude buffer was started.")
 (defvar-local aero/claude--was-busy nil "Whether the last tick saw this session working.")
@@ -96,10 +106,13 @@ punctuation. Never retitle the session afterwards."
   (cl-remove-if-not #'aero/claude--buffer-p (buffer-list)))
 
 (defun aero/claude--buffer-for (id)
-  "Return the live buffer for session ID, or nil."
-  (cl-find id (aero/claude--buffers)
-           :key (lambda (b) (buffer-local-value 'aero/claude--id b))
-           :test #'equal))
+  "Return the live buffer whose session id or launch id is ID, or nil.
+The launch id matters after /clear: the process still reports the id it
+was launched with, while the buffer's session id has moved on."
+  (cl-find-if (lambda (b)
+                (or (equal id (buffer-local-value 'aero/claude--id b))
+                    (equal id (buffer-local-value 'aero/claude--launch-id b))))
+              (aero/claude--buffers)))
 
 ;;; Persistent state: pins and titles
 
@@ -280,13 +293,60 @@ DESKTOP the Desktop set now."
 
 ;;;###autoload
 (defun aero/claude-set-title (id title)
-  "Title session ID as TITLE. Called by the MCP helper through emacsclient."
-  (aero/claude--store-title id title)
-  (when-let* ((buf (aero/claude--buffer-for id)))
-    (with-current-buffer buf
-      (setq aero/claude--title title)
-      (rename-buffer (aero/claude--buffer-name aero/claude--root title) t)))
+  "Title the session of ID as TITLE. Called by the MCP helper through emacsclient.
+ID is the launch id from `CLAUDE_EMACS_ID', so after /clear the title is
+stored under the buffer's current session id, not the stale launch id."
+  (let ((buf (aero/claude--buffer-for id)))
+    (aero/claude--store-title
+     (if buf (buffer-local-value 'aero/claude--id buf) id) title)
+    (when buf
+      (with-current-buffer buf
+        (setq aero/claude--title title)
+        (rename-buffer (aero/claude--buffer-name aero/claude--root title) t))))
+  (aero/claude-list-nudge)
   title)
+
+;;; Rebinding after /clear
+
+;; /clear ends the session and starts a new one with a new id and a new
+;; transcript, inside the same `claude' process. nothing in the buffer changes,
+;; so without help the buffer stays tied to the pre-clear transcript: the
+;; picker would resume the wrong conversation, the busy check would read a
+;; frozen file (and the idle sleeper could kill a working session), and the
+;; title would be stale.
+;;
+;; the fix is a SessionStart hook, scoped to Emacs sessions through the
+;; --settings flag in `aero/claude--command' and matching only source "clear".
+;; claude runs `aero-claude-mcp.py rebind', which reads the new session_id from
+;; the hook's stdin and calls `aero/claude-rebind' over emacsclient. the helper
+;; knows the buffer through CLAUDE_EMACS_ID, which hooks inherit. verified
+;; 2026-12-14: an inline --settings SessionStart hook fires on /clear with
+;; source "clear" and the new session_id.
+
+;;;###autoload
+(defun aero/claude-rebind (launch-id new-id)
+  "Point the buffer launched as LAUNCH-ID at session NEW-ID after /clear.
+Resets everything derived from the old session: transcript, title, busy and
+finished-turn tracking. A pin moves with the buffer. Return the naming
+prompt as a string when the session was launched without one, so the hook
+can give it to Claude as context, else nil."
+  (when-let* ((buf (aero/claude--buffer-for launch-id)))
+    (with-current-buffer buf
+      (unless (equal new-id aero/claude--id)
+        (let ((old aero/claude--id))
+          (when (aero/claude--pinned-p old)
+            (aero/claude--toggle-pin old)
+            (aero/claude--toggle-pin new-id))
+          (setq aero/claude--id new-id
+                aero/claude--file nil
+                aero/claude--title nil
+                aero/claude--was-busy nil
+                aero/claude--finished-at nil
+                aero/claude--started (float-time))
+          (rename-buffer (aero/claude--buffer-name aero/claude--root nil) t)
+          (run-with-idle-timer 0 nil #'aero/claude-list-nudge)))
+      (unless aero/claude--named-at-launch
+        aero/claude--naming-prompt))))
 
 ;;; Launching
 
@@ -317,6 +377,18 @@ FORK non-nil selects the prompt for a forked session."
               "\n"))
     (cons mcp prompt)))
 
+(defun aero/claude--settings-json ()
+  "Return the --settings JSON applied to Emacs sessions only."
+  (json-serialize
+   `(:tui "default"
+     :hooks (:SessionStart
+             [(:matcher "clear"
+               :hooks [(:type "command"
+                        :command ,(format "python3 %s rebind"
+                                          (shell-quote-argument
+                                           (expand-file-name "aero-claude-mcp.py"
+                                                             aero/claude--dir))))])]))))
+
 (defun aero/claude--command (id resume fork name-p)
   "Return the argv for session ID.
 RESUME is a session id to resume, FORK non-nil to fork it into ID, and
@@ -331,7 +403,9 @@ NAME-P non-nil to ask Claude to title the session."
             ;; inline renderer keeps the transcript in the terminal buffer, so
             ;; evil can scroll and search it; fullscreen (alt screen) leaves only
             ;; the visible rows. Overrides user settings for Emacs sessions only.
-            (list "--settings" "{\"tui\":\"default\"}"
+            ;; the SessionStart hook rebinds the buffer when /clear starts a
+            ;; new session; see "Rebinding after /clear".
+            (list "--settings" (aero/claude--settings-json)
                   "--mcp-config" (car files)
                   "--allowedTools" "mcp__aero__set_session_title")
             (when name-p
@@ -365,6 +439,8 @@ the known title; without one Claude is asked to name the session."
     (when fork (aero/claude--mark-fork id))
     (ghostel '(4))
     (setq aero/claude--id id
+          aero/claude--launch-id id
+          aero/claude--named-at-launch (or fork (null title))
           aero/claude--root root
           aero/claude--title title
           aero/claude--started (float-time))
@@ -372,6 +448,7 @@ the known title; without one Claude is asked to name the session."
     (aero/claude--ensure-timer)
     (local-set-key (kbd "C-S-v") #'aero/claude-paste-image)
     (evil-local-set-key 'normal (kbd "G") #'aero/claude-jump-to-prompt)
+    (run-with-idle-timer 0 nil #'aero/claude-list-nudge)
     (current-buffer)))
 
 (defun aero/claude--default-root ()
