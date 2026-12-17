@@ -6543,12 +6543,41 @@ equivalent to the list containing 16."
   "Do not visually flag non-breaking spaces in ghostel buffers."
   (setq-local nobreak-char-display nil))
 
+;; The hourglass ghostel shows for a working program clashes with the theme, so
+;; the working label is a half-filled circle whose filled half flips every half
+;; second, a spinner without spinner.el. The other states keep ghostel's emoji.
+(defvar aero/ghostel-spin-timer nil
+  "Timer flipping the working glyph in ghostel mode lines.")
+
+(defun aero/ghostel-spin-working ()
+  "Flip the half-filled circle in every ghostel buffer that shows one."
+  (dolist (buf (buffer-list))
+    (with-current-buffer buf
+      (when (and (derived-mode-p 'ghostel-mode)
+                 ghostel--mode-line-status
+                 (string-match "[◐◑]" ghostel--mode-line-status))
+        (let* ((text ghostel--mode-line-status)
+               (pos (match-beginning 0))
+               (glyph (if (eq (aref text pos) ?◐) "◑" "◐")))
+          (setq ghostel--mode-line-status
+                (concat (substring text 0 pos)
+                        (apply #'propertize glyph (text-properties-at pos text))
+                        (substring text (1+ pos))))
+          (ghostel--mode-line-refresh))))))
+
 (package! ghostel :borg "dakra/ghostel" :defer t
   :commands (ghostel)
   :custom
   (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "M-x" "M-:" "C-\\" "C-<escape>" "C-g"))
+  (ghostel-status-mode-line-labels
+   '((working . "◐%c") (progress . "%p%%%c") (blocked . "✋%c")
+     (permission . "🔒%c") (question . "❓%c") (auth . "🔑%c")
+     (done . "✅%c") (error . "❌%c")))
   :hook (ghostel-mode . aero/ghostel-disable-nobreak-highlight)
   :config
+  (unless (timerp aero/ghostel-spin-timer)
+    (setq aero/ghostel-spin-timer
+          (run-with-timer 0.5 0.5 #'aero/ghostel-spin-working)))
   (define-key ghostel-mode-map (kbd "C-<escape>") #'aero/ghostel-send-escape)
   (define-key ghostel-mode-map (kbd "C-x C-e") #'aero/ghostel-send-edit-in-editor))
 
