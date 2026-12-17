@@ -6566,10 +6566,22 @@ equivalent to the list containing 16."
                         (substring text (1+ pos))))
           (ghostel--mode-line-refresh))))))
 
+;; Ghostel titles a status notification with the program's name, so every
+;; Claude session says "claude-code: done". A Claude buffer is titled with its
+;; own buffer name instead, which carries the project and session title.
+(defun aero/ghostel-notify (title body)
+  "Notify TITLE and BODY, titling Claude session buffers by buffer name."
+  (ghostel-default-notify
+   (if (bound-and-true-p aero/claude--id)
+       (string-trim (buffer-name) "\\*" "\\*")
+     title)
+   body))
+
 (package! ghostel :borg "dakra/ghostel" :defer t
   :commands (ghostel)
   :custom
   (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "M-x" "M-:" "C-\\" "C-<escape>" "C-g"))
+  (ghostel-notification-functions '(aero/ghostel-notify))
   (ghostel-status-mode-line-labels
    '((working . "◐%c") (progress . "%p%%%c") (blocked . "✋%c")
      (permission . "🔒%c") (question . "❓%c") (auth . "🔑%c")
