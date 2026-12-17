@@ -6545,7 +6545,8 @@ equivalent to the list containing 16."
 
 ;; The hourglass ghostel shows for a working program clashes with the theme, so
 ;; the working label is a half-filled circle whose filled half flips every half
-;; second, a spinner without spinner.el. The other states keep ghostel's emoji.
+;; second, a spinner without spinner.el. Done is a filled circle in the success
+;; face. The other states keep ghostel's emoji.
 (defvar aero/ghostel-spin-timer nil
   "Timer flipping the working glyph in ghostel mode lines.")
 
@@ -6572,7 +6573,7 @@ equivalent to the list containing 16."
   (ghostel-status-mode-line-labels
    '((working . "◐%c") (progress . "%p%%%c") (blocked . "✋%c")
      (permission . "🔒%c") (question . "❓%c") (auth . "🔑%c")
-     (done . "✅%c") (error . "❌%c")))
+     (done . "●%c") (error . "❌%c")))
   :hook (ghostel-mode . aero/ghostel-disable-nobreak-highlight)
   :config
   (unless (timerp aero/ghostel-spin-timer)
