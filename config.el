@@ -3004,12 +3004,6 @@ Truncates long names to ensure other modeline segments remain visible."
   (when mode-line-process
     (list mode-line-process "  ")))
 
-(defun aero/modeline-segment-claude ()
-  "Displays the live Claude session summary from `aero-claude'."
-  (when (and (bound-and-true-p aero/claude--mode-string)
-             (not (string-empty-p aero/claude--mode-string)))
-    (list aero/claude--mode-string "  ")))
-
 (declare-function flymake--mode-line-counter "flymake")
 (defun aero/modeline-segment-flymake ()
   "Displays information about current flymake status."
@@ -3081,8 +3075,7 @@ Truncates long names to ensure other modeline segments remain visible."
 
                       ;; Right
                       (format-mode-line
-                       '((:eval (aero/modeline-segment-claude))
-                         (:eval (aero/modeline-segment-process))
+                       '((:eval (aero/modeline-segment-process))
                          (:eval (aero/modeline-segment-lsp))
                          (:eval (aero/modeline-segment-flymake))
                          (:eval (aero/modeline-segment-git-state))

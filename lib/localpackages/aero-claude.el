@@ -18,7 +18,7 @@
 ;;   after `aero/claude-sleep-idle-seconds' untouched, or oldest first while
 ;;   more than `aero/claude-live-cap' are live. never a session that is visible,
 ;;   working or has typed text in its prompt. `aero/claude-sleep' and
-;;   `aero/claude-sleep-idle' do it by hand. the mode-line and picker show
+;;   `aero/claude-sleep-idle' do it by hand. the picker shows
 ;;   live, working and finished-out-of-sight sessions.
 ;;
 ;; this used to run in vterm, which needed a sync-block renderer, a
@@ -1081,27 +1081,6 @@ not empty."
           (setq aero/claude--finished-at (float-time)))
         (setq aero/claude--was-busy busy)))))
 
-(defvar aero/claude--mode-string ""
-  "Mode-line summary of live, working and finished Claude sessions.
-Shown by `aero/modeline-segment-claude' in config.el.")
-
-(defun aero/claude--update-mode-string ()
-  "Refresh `aero/claude--mode-string' and redisplay it if it changed."
-  (let* ((bufs (aero/claude--buffers))
-         (working (cl-count-if (lambda (b) (buffer-local-value 'aero/claude--was-busy b))
-                               bufs))
-         (done (cl-count-if #'aero/claude--unseen-p bufs))
-         (new (if bufs
-                  (propertize
-                   (concat " claude " (number-to-string (length bufs))
-                           (when (> working 0) (format " ·%d working" working))
-                           (when (> done 0) (format " ·%d done" done)))
-                   'help-echo "Live Claude sessions, working, finished out of sight")
-                "")))
-    (unless (equal-including-properties new aero/claude--mode-string)
-      (setq aero/claude--mode-string new)
-      (force-mode-line-update t))))
-
 (defun aero/claude--adopt-titles ()
   "Title untitled live buffers from stored or transcript titles.
 Covers sessions whose MCP title call never landed and later /rename changes.
@@ -1122,12 +1101,11 @@ The transcript scan runs only while some buffer lacks a title."
               (rename-buffer (aero/claude--buffer-name aero/claude--root title) t))))))))
 
 (defun aero/claude--tick ()
-  "Track turns, sleep sessions that qualify and refresh the mode-line."
+  "Track turns and sleep sessions that qualify."
   (with-demoted-errors "aero-claude tick: %S"
     (aero/claude--adopt-titles)
     (aero/claude--track-turns)
-    (aero/claude--sleep-pass)
-    (aero/claude--update-mode-string)))
+    (aero/claude--sleep-pass)))
 
 (defun aero/claude--ensure-timer ()
   "Start the periodic tick if not already running."
@@ -1154,7 +1132,6 @@ Skips sessions that are visible, working or have text typed in the prompt."
       (if (aero/claude--sleepable-p buf)
           (progn (aero/claude--sleep buf) (cl-incf slept))
         (cl-incf kept)))
-    (aero/claude--update-mode-string)
     (message "Slept %d Claude session%s, kept %d" slept (if (= slept 1) "" "s") kept)))
 
 ;;; Session picker
@@ -1594,7 +1571,6 @@ single target and is skipped in a bulk action."
                (aero/claude--sleep buf)
                (cl-incf slept))
               (t (cl-incf kept)))))
-    (aero/claude--update-mode-string)
     (aero/claude-list-refresh t)
     (message "Slept %d session%s%s" slept (if (= slept 1) "" "s")
              (if (> kept 0) (format ", kept %d" kept) ""))))
