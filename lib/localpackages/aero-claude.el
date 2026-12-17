@@ -417,6 +417,7 @@ NAME-P non-nil to ask Claude to title the session."
 
 (defun aero/claude--configure-buffer ()
   "Apply buffer-local tuning for Claude Code."
+  (setq mode-name "Claude")
   (setq-local cursor-in-non-selected-windows nil)
   (hl-line-mode -1)
   (make-local-variable 'global-hl-line-mode)
