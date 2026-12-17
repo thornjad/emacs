@@ -6580,7 +6580,7 @@ equivalent to the list containing 16."
 (package! ghostel :borg "dakra/ghostel" :defer t
   :commands (ghostel)
   :custom
-  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "M-x" "M-:" "C-\\" "C-<escape>" "C-g"))
+  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "C-f" "M-x" "M-:" "C-\\" "C-<escape>" "C-g"))
   (ghostel-notification-functions '(aero/ghostel-notify))
   (ghostel-status-mode-line-labels
    '((working . "◐%c") (progress . "%p%%%c") (blocked . "✋%c")
@@ -6606,7 +6606,11 @@ equivalent to the list containing 16."
   ;; (Claude Code's CLI runs alt-screen); always run evil's own binding
   ;; instead, leaving C-<escape> as the sole literal-ESC path.
   :custom
-  (evil-ghostel-escape 'evil))
+  (evil-ghostel-escape 'evil)
+  :config
+  ;; evil-ghostel forwards insert-state C-f to the terminal; leave it to the
+  ;; global binding (other-frame) instead.
+  (evil-define-key* 'insert evil-ghostel-mode-map (kbd "C-f") nil))
 
 ;;;;; Cursor Agent wrapper
 
