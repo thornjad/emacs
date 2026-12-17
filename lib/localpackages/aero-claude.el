@@ -394,8 +394,7 @@ FORK non-nil selects the prompt for a forked session."
 RESUME is a session id to resume, FORK non-nil to fork it into ID, and
 NAME-P non-nil to ask Claude to title the session."
   (let ((files (aero/claude--support-files fork)))
-    (append (list "env" "CLAUDE_CODE_DISABLE_BACKGROUND_TASKS=1"
-                  (concat "CLAUDE_EMACS_ID=" id)
+    (append (list "env" (concat "CLAUDE_EMACS_ID=" id)
                   "claude")
             (cond (fork (list "--resume" resume "--fork-session" "--session-id" id))
                   (resume (list "--resume" resume))
@@ -515,9 +514,14 @@ Uses pngpaste on macOS to extract the image from the system clipboard."
   (format "\\`[❯●⏺•*>·%s-]*\\'" aero/claude--blank)
   "Matches what may precede a URL that starts its row.")
 
-(defun aero/claude--row-full-p (width)
-  "Non-nil when WIDTH columns of text reach the right edge of the terminal."
-  (and ghostel--term-cols (>= width (- ghostel--term-cols 2))))
+(defun aero/claude--row-full-p (width &optional strict)
+  "Non-nil when WIDTH columns of text reach the right edge of the terminal.
+With STRICT, WIDTH must exceed the widest text a row holds, so a
+word of that width could not have stayed on the row."
+  (and ghostel--term-cols
+       (if strict
+           (> width (1- ghostel--term-cols))
+         (>= width (- ghostel--term-cols 2)))))
 
 (defun aero/claude--link-hard-wraps (bounds)
   "Make URLs hard-wrapped across rows one link, near BOUNDS.
@@ -564,23 +568,31 @@ Runs after `ghostel--detect-urls', which returns BOUNDS, and returns them."
 (advice-add 'ghostel--detect-urls :filter-return #'aero/claude--link-hard-wraps)
 
 (defun aero/claude--unwrap-copy (text)
-  "Return TEXT, copied from a Claude buffer, without the TUI's gutter indent.
-A URL row the TUI hard-wrapped is joined to its continuation."
+  "Return TEXT, copied from a Claude buffer, without the TUI's hard wrapping.
+Strips the gutter indent and joins a row to the indented row after it when
+the break was forced: the next word could not have fit on the row. A URL
+broken mid-word is joined without a space, other words with one."
   (let ((gutter (format "\\`[%s]\\{1,2\\}" aero/claude--blank))
         (trail (format "[%s]+" aero/claude--blank))
         (url-row (format "\\`[❯●⏺•*>·-]?[%s]*https?://[^%s]*\\'"
                          aero/claude--blank aero/claude--blank))
-        out)
+        (word (format "\\`[^%s]+" aero/claude--blank))
+        out prev-w)
     (dolist (line (split-string text "\n"))
       (let* ((indented (string-match gutter line))
              (body (if indented (substring line (match-end 0)) line))
              (prev (car out))
-             (prev-trim (and prev (string-trim-right prev trail))))
-        (if (and indented prev-trim
-                 (string-match-p url-row prev-trim)
-                 (aero/claude--row-full-p (string-width prev-trim)))
-            (setcar out (concat prev-trim body))
-          (push body out))))
+             (next-w (and (string-match word body) (string-width (match-string 0 body)))))
+        (if (and indented prev next-w prev-w
+                 (not (string-empty-p prev))
+                 (aero/claude--row-full-p (+ prev-w 1 next-w) 1))
+            (setcar out (concat (string-trim-right prev trail)
+                                (unless (and (string-match-p url-row (string-trim-right prev trail))
+                                             (aero/claude--row-full-p prev-w))
+                                  " ")
+                                body))
+          (push body out))
+        (setq prev-w (string-width (string-trim-right line trail)))))
     (string-join (nreverse out) "\n")))
 
 (defun aero/claude--clean-copy-advice (args)
