@@ -3304,8 +3304,8 @@ Show status and update submodules."
 
 (package! aero-claude :localpackage
   :commands (aero/claude aero/claude-thornlog aero/claude-sessions aero/claude-toggle-pin
-             aero/claude-fork aero/claude-quote-reply aero/claude-artifacts
-             aero/claude-sleep aero/claude-sleep-idle aero/claude-list)
+                         aero/claude-fork aero/claude-quote-reply aero/claude-artifacts
+                         aero/claude-sleep aero/claude-sleep-idle aero/claude-list)
   :init
   (aero-leader-def
     "ac" 'aero/claude
