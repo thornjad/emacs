@@ -4903,6 +4903,12 @@ a live non-transient previous buffer."
 (with-eval-after-load 'org-agenda
   (define-key org-agenda-mode-map "q" #'aero/local-quit-agenda))
 
+;; org-agenda appends view state ("Day Ddl Grid Habit": span, deadlines,
+;; time grid, habits) to the mode name. It is noise in the modeline.
+(with-eval-after-load 'org-agenda
+  (advice-add 'org-agenda-set-mode-name :override
+              (lambda () (setq mode-name "Org-Agenda"))))
+
 ;;;;; Auto-save after org-agenda changes
 
 ;; Automatically save files after making changes through org-agenda to prevent
