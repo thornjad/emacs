@@ -912,7 +912,7 @@ Runs the \\='docker-restart\\=' target from the same Makefile as
 (package! ts :borg "alphapapa/ts.el" :defer t)
 (package! with-editor :borg "magit/with-editor" :defer t)
 
-;; JSONRPC is used by Eglot, Dape, Copilot and others. It is builtin, but we
+;; JSONRPC is used by Eglot, Dape and others. It is builtin, but we
 ;; want to stop logging everything as a performance optimization.
 
 (package! jsonrpc :builtin
