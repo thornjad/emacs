@@ -213,10 +213,6 @@
 	path = lib/drones/markdown-toc
 	url = https://github.com/ardumont/markdown-toc.git
 	ignore = untracked
-[submodule "multi-vterm"]
-	path = lib/drones/multi-vterm
-	url = https://github.com/suonlight/multi-vterm.git
-	ignore = untracked
 [submodule "orderless"]
 	path = lib/drones/orderless
 	url = https://github.com/oantolin/orderless.git
@@ -325,10 +321,6 @@
 	ignore = untracked
 	load-path = .
 	load-path = extensions
-[submodule "vterm"]
-	path = lib/drones/vterm
-	url = https://github.com/akermu/emacs-libvterm.git
-	ignore = untracked
 [submodule "web-mode"]
 	path = lib/drones/web-mode
 	url = https://github.com/fxbois/web-mode.git
