@@ -158,11 +158,12 @@ was launched with, while the buffer's session id has moved on."
 
 ;;;; Desktop pin import
 
-;; One-way import of the Claude Code Desktop pins. `:imported' holds the
-;; Desktop pin set as of the last sync, so only changes act: a new Desktop pin
-;; is added, a Desktop unpin is removed, and pins made only in Emacs are never
-;; touched. Unpinning an imported session in Emacs sticks while Desktop still
-;; has it pinned.
+;; One-way import of the Claude Code Desktop pins. Pins can't be pushed back to
+;; Desktop, so Desktop wins where the two disagree: every session Desktop has
+;; pinned is pinned here at each sync, undoing an Emacs unpin. `:imported' holds
+;; the Desktop pin set as of the last sync so a Desktop unpin can be told apart
+;; from a pin made only in Emacs: the former is removed, the latter is never
+;; touched.
 
 (defconst aero/claude--desktop-dir
   (expand-file-name "~/Library/Application Support/Claude/")
@@ -220,10 +221,10 @@ the config is missing or unreadable so a failed read never reads as no pins."
 (defun aero/claude--merge-desktop-pins (pins imported desktop)
   "Return (NEW-PINS . NEW-IMPORTED) after syncing Desktop pins.
 PINS are the current Emacs pins, IMPORTED the Desktop set at the last sync and
-DESKTOP the Desktop set now."
-  (let ((added (cl-set-difference desktop imported :test #'equal))
-        (dropped (cl-set-difference imported desktop :test #'equal)))
-    (cons (cl-union (cl-set-difference pins dropped :test #'equal) added
+DESKTOP the Desktop set now. All of DESKTOP ends up pinned; Emacs-only pins
+survive."
+  (let ((dropped (cl-set-difference imported desktop :test #'equal)))
+    (cons (cl-union (cl-set-difference pins dropped :test #'equal) desktop
                     :test #'equal)
           (copy-sequence desktop))))
 
