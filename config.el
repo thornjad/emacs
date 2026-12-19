@@ -1061,28 +1061,44 @@ Names in ADDED are flagged as assimilated during the current run."
       (accept-process-output proc 0.2)))
   (borg-activate name))
 
+;; `package!` forms live in config.el and in the local packages split out of it
+;; (`lib/localpackages/`), so anything that looks a form up by name has to search
+;; all of those files.
+(defun aero/package-source-files ()
+  "Return the files that may hold top-level `package!' forms."
+  (cons (expand-file-name "config.el" user-emacs-directory)
+        (directory-files aero-localpackages-dir t "\\`aero-.*\\.el\\'")))
+
 ;; `aero/borg-activate-package` closes the gap between "drone is built" and
 ;; "package is actually loaded". The `:borg` branch of `package!` takes its
 ;; warn-only path the first time it is evaluated, before the drone exists on
 ;; disk, so the `use-package` call inside it never ran. Once the drone is
 ;; built, re-evaluating that same top-level form is what actually activates
-;; it; this finds the form for NAME in config.el and evals it, so callers
-;; do not have to go back and do that step by hand.
+;; it; this finds the form for NAME in the package source files and evals it, so
+;; callers do not have to go back and do that step by hand.
 (defun aero/borg-activate-package (name)
-  "Re-evaluate NAME's `package!' form in config.el to activate it.
-Locates the top-level `(package! NAME :borg ...)' form and evals it in
-place, since the first evaluation (before the drone was assimilated) took
-the not-checked-out warning branch instead of loading the package."
-  (with-current-buffer (find-file-noselect (expand-file-name "config.el" user-emacs-directory))
-    (save-excursion
-      (goto-char (point-min))
-      (if (re-search-forward (format "^(package! %s\\_>" (regexp-quote name)) nil t)
-          (let ((beg (match-beginning 0)))
-            (goto-char beg)
-            (forward-sexp)
-            (eval-region beg (point))
-            (message "Activated `%s'." name))
-        (message "No `package!' form for `%s' found in config.el; add one and eval it." name)))))
+  "Re-evaluate NAME's `package!' form to activate it.
+Locates the top-level `(package! NAME :borg ...)' form in config.el or a local
+package and evals it in place, since the first evaluation (before the drone was
+assimilated) took the not-checked-out warning branch instead of loading the
+package."
+  (let ((re (format "^(package! %s\\_>" (regexp-quote name)))
+        found)
+    (dolist (file (aero/package-source-files))
+      (unless found
+        (with-current-buffer (find-file-noselect file)
+          (save-excursion
+            (goto-char (point-min))
+            (when (re-search-forward re nil t)
+              (let ((beg (match-beginning 0)))
+                (goto-char beg)
+                (forward-sexp)
+                (eval-region beg (point))
+                (setq found t)))))))
+    (message (if found
+                 "Activated `%s'."
+               "No `package!' form for `%s' found in config.el or lib/localpackages; add one and eval it.")
+             name)))
 
 ;; `aero/melpa-lookup-recipe` resolves a bare package name to a git URL by
 ;; fetching a single recipe file from MELPA's raw GitHub content, rather than
@@ -1405,16 +1421,18 @@ from each package's Package-Requires header; URLs are entered at the prompt."
 ;; on, so the code can be inspected, and asks once more before building and
 ;; activating anything.
 (defun aero/borg--config-drone-forms ()
-  "Return (NAME TARGET POLICY) for each `(package! NAME :borg ...)' in config.el."
+  "Return (NAME TARGET POLICY) for each `(package! NAME :borg ...)' in config.el.
+Local packages under lib/localpackages are searched too."
   (let (out)
-    (with-temp-buffer
-      (insert-file-contents (expand-file-name "config.el" user-emacs-directory))
-      (goto-char (point-min))
-      (while (re-search-forward "^[ \t]*(package! \\([^ \n]+\\)[ \t\n]+:borg\\_>" nil t)
-        (goto-char (match-beginning 0))
-        (let ((form (read (current-buffer))))
-          (pcase-let ((`(,target ,policy ,_) (aero/borg--parse-args (nthcdr 3 form))))
-            (push (list (symbol-name (nth 1 form)) target policy) out)))))
+    (dolist (file (aero/package-source-files))
+      (with-temp-buffer
+        (insert-file-contents file)
+        (goto-char (point-min))
+        (while (re-search-forward "^[ \t]*(package! \\([^ \n]+\\)[ \t\n]+:borg\\_>" nil t)
+          (goto-char (match-beginning 0))
+          (let ((form (read (current-buffer))))
+            (pcase-let ((`(,target ,policy ,_) (aero/borg--parse-args (nthcdr 3 form))))
+              (push (list (symbol-name (nth 1 form)) target policy) out))))))
     (nreverse out)))
 
 (defun aero/borg-bulk-assimilate (&optional names)
