@@ -167,7 +167,7 @@
 
 ;; We also need to set up locations for org-roam and thornlog. Thornlog is a
 ;; custom daily logging and note-taking system, using org-roam. Check out the
-;; Thornlog section for more.
+;; Thornlog section in `aero-org` for more.
 
 (defconst aero/documents-path (expand-file-name "~/Documents/"))
 (defconst aero/thornlog-path (expand-file-name "thornlog/" aero/documents-path))

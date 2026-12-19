@@ -4,13 +4,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Architecture
 
-This is a single-file Emacs configuration:
+This is an Emacs configuration with one main file and a few extracted modules:
 
 - **Main configuration**: `config.el` - Plain Emacs Lisp, organized into sections with `;;;`-style outline headings (navigate with `outline-minor-mode`/imenu, not org headlines)
 - **Bootstrap**: `init.el` - Minimal bootstrap that loads `config.el` directly
-- **Package management**: Uses Borg; every package is a git submodule (a drone) under `lib/drones/`
+- **Package management**: `aero-package.el` (top level, beside `init.el`) holds Borg setup, the assimilation helpers, the drone build policy and the `package!` macro. `config.el` loads it by explicit path before the first `package!` form. Every package is a git submodule (a drone) under `lib/drones/`
+- **Local packages**: `lib/localpackages/` holds self-contained chunks split out of `config.el`: `aero-claude` (Claude Code in ghostel), `aero-modeline`, `aero-breadcrumb`, `aero-eww` (EWW and shrface) and `aero-org` (org, agenda, org-roam, Thornlog, Verb). `lib/localpackages` is on `load-path`, so `config.el` pulls them in with `(require 'aero-x)` at the position the section used to occupy, or with `(package! aero-x :localpackage ...)`
 - **Theme**: Custom `aero-theme` located in `lib/aero-theme/`
-- **Modular structure**: Configuration is organized in sections within `config.el`
+- **Modular structure**: Configuration is organized in sections within `config.el`; a section moves into a local package only when it is a unit with a clear boundary. A moved section leaves a heading, a one-line pointer and the `require`
+
+Local package files carry their own header (`;;; aero-x.el --- ... -*- lexical-binding: t; -*-`, copyright line, `Commentary`, `Code`) and end with `provide`. `aero-eww` and `aero-org` contain `package!` forms and use `aero-leader-def`, so they only work when loaded from `config.el` after those exist. Anything that looks up a `package!` form by name (`aero/borg-activate-package`, `aero/borg-bulk-assimilate`) searches `config.el` plus `lib/localpackages/aero-*.el` through `aero/package-source-files`.
 
 `config.el` was converted from a literate org-mode config (`config.org`, now removed) in July 2026 to cut memory overhead and the org-babel tangle step from the load path. All settings, functions, and package configurations live directly in `config.el`, with prose explanation as comments above each section.
 
@@ -56,7 +59,7 @@ The configuration heavily uses Evil mode for Vim-like editing with extensive cus
 - `SPC g` - Git operations via Magit
 
 ### Package Configuration Structure
-Most packages follow this pattern in `config.el`:
+Most packages follow this pattern in `config.el` (and in `lib/localpackages/aero-*.el`):
 ```elisp
 (package! package-name :auto ; or repo name
   :config
@@ -67,11 +70,11 @@ Most packages follow this pattern in `config.el`:
 **Package Source**: every package is a Borg drone. When adding a new package, use `(package! name :borg "owner/repo")` (bare `:borg` does a MELPA-recipe lookup for the fetch target). Built-in packages use `:builtin`, local ones `:local`, and a package that lives inside another drone `:subpackage`.
 
 ### Borg (Drone) Packages
-Borg is a submodule-based package manager. Drones live under `lib/drones/`, tracked in `.gitmodules` at exact pinned commits, which doubles as the review/audit trail. `borg-drones-directory` is set via `git config borg.drones-directory` (config.el sets this itself at startup, before `require`), not an Elisp `setq`, since `borg-build` runs the actual clone/compile step in a freshly spawned `emacs -Q --batch` subprocess that never loads `config.el` and only sees git-config-level state, not session-level Elisp variables.
+Borg is a submodule-based package manager. Drones live under `lib/drones/`, tracked in `.gitmodules` at exact pinned commits, which doubles as the review/audit trail. `borg-drones-directory` is set via `git config borg.drones-directory` (`aero-package.el` sets this itself at startup, before `require`), not an Elisp `setq`, since `borg-build` runs the actual clone/compile step in a freshly spawned `emacs -Q --batch` subprocess that never loads `config.el` or `aero-package.el` and only sees git-config-level state, not session-level Elisp variables.
 
 The `:borg` recipe in `package!` takes an optional non-keyword target directly after `:borg`: a git URL, an `owner/repo` GitHub slug, a host-qualified slug (`gitlab.com/owner/repo`), or a bare package name to look up on MELPA (`aero/melpa-lookup-recipe`, a direct HTTP fetch of a single MELPA recipe file). Bare `:borg` or `:borg t` uses the package's own name as that lookup key. If the drone is not already checked out, evaluating the form (interactively only, never in batch) resolves the target, asks one `y-or-n-p` confirmation, then assimilates and builds before continuing into `use-package` in the same expansion. Declining, or a resolution failure, prints a message to `*Messages*` naming what still needs manual attention (see `aero/borg-assimilate` for the standalone multi-package/dependency-chasing path).
 
-**Build policy** is declared on the `package!` form, with `config.el` as the source of truth, and written through to `.gitmodules` (which a fresh machine builds from). Two optional keywords, removed from the body before `use-package` sees it: `:borg-load-path` (directories of the drone, relative to it, to put on `load-path` and compile, e.g. `("." "extensions")`) and `:borg-compile` (an allowlist of files to compile; every other `.el` file in those directories goes into `no-byte-compile`). Without them Borg's defaults apply: `elisp/`, then `lisp/`, then the repo root, compiling every `.el` there except tests and `-pkg.el`. After adding or changing either keyword, run `aero/borg-sync-policy` and commit `.gitmodules`; Emacs warns after startup if the two disagree. Assimilation applies the policy before the first build, so a new drone is built correctly.
+**Build policy** is declared on the `package!` form, so the forms themselves (in `config.el` and `lib/localpackages`) are the source of truth, and written through to `.gitmodules` (which a fresh machine builds from). Two optional keywords, removed from the body before `use-package` sees it: `:borg-load-path` (directories of the drone, relative to it, to put on `load-path` and compile, e.g. `("." "extensions")`) and `:borg-compile` (an allowlist of files to compile; every other `.el` file in those directories goes into `no-byte-compile`). Without them Borg's defaults apply: `elisp/`, then `lisp/`, then the repo root, compiling every `.el` there except tests and `-pkg.el`. After adding or changing either keyword, run `aero/borg-sync-policy` and commit `.gitmodules`; Emacs warns after startup if the two disagree. Assimilation applies the policy before the first build, so a new drone is built correctly.
 
 `make borg-build` byte-compiles every drone (all drones are on the load path first, so build order does not matter). `make init` runs it. Emacs's JIT makes the resulting `.elc` files native on first load, so compile-angel is not needed (it is being removed).
 
@@ -115,7 +118,7 @@ This is a highly personal configuration optimized for:
 - **Modal editing**: Evil mode with extensive customization, SPC-based leader key system
 - **Development workflows**: Comprehensive LSP setup with eglot, multiple language support
 - **Aesthetic consistency**: Custom aero-theme and modeline implementation
-- **Single-file configuration**: Everything documented and organized in config.el, with outline headings for navigation
+- **One main file**: Nearly everything is documented and organized in config.el, with outline headings for navigation; self-contained chunks live in `lib/localpackages/`
 - **Thornlog integration**: Custom daily logging and note-taking system using org-roam
 
 The configuration is not designed as a distribution but as a personal system that evolves constantly.
@@ -181,7 +184,7 @@ All custom functions follow the `aero/` prefix convention. Common patterns:
 
 ### Search Tips for Development
 When looking for similar functionality:
-1. Search for `defun aero/` to find custom function definitions
+1. Search for `defun aero/` to find custom function definitions (in `config.el`, `aero-package.el` and `lib/localpackages/`)
 2. Search for specific command patterns like `shell-command` or `async-shell-command`
 3. Key bindings are defined in the **"Keybindings" → "General"** section
 4. Constants and paths are defined in the **"Directory constants"** section
