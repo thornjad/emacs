@@ -1712,7 +1712,8 @@ Example:
   (global-set-key [remap keyboard-quit] #'aero/keyboard-quit-context)
 
   (general-define-key
-   :states 'normal
+   :states '(normal visual motion)
+   :keymaps 'override
    :prefix "SPC"
    "fW" 'evil-write-all
    "w/" '(evil-window-vsplit :wk "split vertical")
@@ -2651,7 +2652,8 @@ Truncates long names to keep tab bar manageable."
   :after (evil general)
   :init
   (general-define-key
-   :states 'normal
+   :states '(normal visual motion)
+   :keymaps 'override
    :prefix "SPC"
    "hdf" 'helpful-function
    "hda" 'helpful-symbol
@@ -5886,7 +5888,8 @@ Assumes it follows the default naming scheme."
   (defun aero/sp-wrap-equals () (interactive) (sp-wrap-with-pair "="))
 
   (general-define-key
-   :states '(normal visual)
+   :states '(normal visual motion)
+   :keymaps 'override
    :prefix "SPC"
    "s^" '(sp-beginning-of-sexp :which-key "beginning of sexp")
    "s$" '(sp-end-of-sexp :which-key "end of sexp")
