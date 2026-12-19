@@ -3289,10 +3289,6 @@ Show status and update submodules."
 
 ;;; AI
 
-;; I've moved most AI functions out of Emacs proper, as I can't keep up with the
-;; incredible advances of products like Cursor and Claude Code. I keep copilot
-;; around for occasional use, since GitHub gives it to me for free.
-
 ;;;; Claude Code
 
 ;; This is a custom local package (`aero-claude`) for running Claude Code inside
