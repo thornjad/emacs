@@ -154,6 +154,7 @@ was launched with, while the buffer's session id has moved on."
          (pinned (not (member id pins))))
     (plist-put state :pins (if pinned (cons id pins) (delete id pins)))
     (aero/claude--state-save)
+    (force-mode-line-update t)
     pinned))
 
 ;;;; Desktop pin import
@@ -251,7 +252,8 @@ survive."
                 (plist-put (plist-put (plist-put state :pins (car merged))
                                       :imported (cdr merged))
                            :titles (append titles new-titles)))
-          (aero/claude--state-save))))))
+          (aero/claude--state-save)
+          (force-mode-line-update t))))))
 
 (unless aero/claude--desktop-sync-timer
   (setq aero/claude--desktop-sync-timer
