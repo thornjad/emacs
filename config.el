@@ -3302,25 +3302,6 @@ Show status and update submodules."
 ;; its own sessions through a small MCP tool that calls back into Emacs, and a
 ;; consult picker lists pinned, live and resumable sessions.
 
-;; Key bindings for Claude Code:
-
-;; | Key          | Action                                                                  |
-;; |--------------+-------------------------------------------------------------------------|
-;; | `SPC a c`    | Launch a new Claude Code session for the current project                |
-;; | `SPC a t`    | Launch a new Claude Code session in thornlog from any directory         |
-;; | `SPC a a`    | Pick a session (pinned, live, history); narrow `p`, `f`, `l`, `h`       |
-;; | `SPC a p`    | Pin or unpin this session                                               |
-;; | `SPC a f`    | Fork this session into a new buffer                                     |
-;; | `SPC a q`    | Quote-reply: paste the selected region into the prompt as a blockquote  |
-;; | `SPC a o`    | Open an artifact made in this session in the browser                    |
-;; | `SPC a k`    | Sleep this session (kill buffer, stay resumable from the picker)        |
-;; | `SPC a K`    | Sleep every idle session (skips visible, working, or typed-in prompts)  |
-;; | `SPC a l`    | Session list buffer: Pinned/Live/History, RET open, C-RET other window  |
-;; | `C-c p/f/a`  | In the picker: toggle pin, fork, open artifact of the candidate         |
-;; | `C-S-v`      | Paste clipboard image (saves to temp file via `pngpaste`, inserts path) |
-;; | `C-<escape>` | Send literal escape to the terminal (useful for dismissing prompts)     |
-;; | `S-<return>` | Insert a literal newline without submitting (sent by ghostel)           |
-
 (package! aero-claude :localpackage
   :commands (aero/claude aero/claude-thornlog aero/claude-sessions aero/claude-toggle-pin
              aero/claude-fork aero/claude-quote-reply aero/claude-artifacts
