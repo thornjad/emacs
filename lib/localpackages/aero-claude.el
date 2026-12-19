@@ -2,6 +2,8 @@
 
 ;; launches claude code in ghostel buffers and manages the sessions:
 ;;
+;; Copyright (c) 2025-2026 Jade Michael Thornton
+;;
 ;; - every session gets a uuid chosen here (`--session-id'), so a buffer is tied
 ;;   to its transcript in ~/.claude/projects/ from the start.
 ;; - claude names its own sessions through a tiny MCP tool

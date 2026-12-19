@@ -1,5 +1,7 @@
 ;;; org-roam-db-upgrade.el --- rebuild org-roam.db when its schema is stale  -*- lexical-binding: t; -*-
 
+;; Copyright (c) 2025-2026 Jade Michael Thornton
+;;
 ;; Run via `make org-roam-db-upgrade' with `emacs --batch -Q'; never loads config.el. org-roam's own
 ;; in-place upgrade runs `org-roam-db-sync' inside a transaction, which closes the connection
 ;; underneath it and fails on COMMIT. The db is a pure cache, so when its schema version is stale we
