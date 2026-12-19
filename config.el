@@ -6574,6 +6574,16 @@ equivalent to the list containing 16."
                         (substring text (1+ pos))))
           (ghostel--mode-line-refresh))))))
 
+;; Claude Code reports a status record per background shell and subagent on top
+;; the root one, so the stock mode line showed a spinner and a count while only
+;; a child ran. Show the root record (the main process) alone.
+(defun aero/ghostel-status-mode-line (id old new)
+  "Run `ghostel-status-mode-line' on the root program status record only."
+  (let ((ghostel-program-status
+         (and-let* ((root (assoc "" ghostel-program-status)))
+           (list root))))
+    (ghostel-status-mode-line id old new)))
+
 ;; Ghostel titles a status notification with the program's name, so every
 ;; Claude session says "claude-code: done". A Claude buffer is titled with its
 ;; own buffer name instead, which carries the project and session title.
@@ -6590,6 +6600,8 @@ equivalent to the list containing 16."
   :custom
   (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "C-f" "M-x" "M-:" "C-\\" "C-<escape>" "C-g"))
   (ghostel-notification-functions '(aero/ghostel-notify))
+  (ghostel-program-status-functions
+   '(aero/ghostel-status-mode-line ghostel-status-notify))
   (ghostel-status-mode-line-labels
    '((working . "◐%c") (progress . "%p%%%c") (blocked . "✋%c")
      (permission . "🔒%c") (question . "❓%c") (auth . "🔑%c")
