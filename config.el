@@ -1733,7 +1733,7 @@ Truncates long names to keep tab bar manageable."
         company-tooltip-align-annotations t
         company-dabbrev-other-buffers t ; only look in open buffers with same major mode
         company-global-modes '(not
-                               erc-mode message-mode help-mode gud-mode vterm-mode))
+                               erc-mode message-mode help-mode gud-mode ghostel-mode))
   :config
   ;; Wait until it's defined, then disable preview after point
   (setq company-frontends (delq 'company-preview-if-just-one-frontend company-frontends)))
@@ -1985,10 +1985,10 @@ Truncates long names to keep tab bar manageable."
              '("e?shell\\*\\(?:<[[:digit:]]+>\\)?\\'"
                (display-buffer-reuse-window display-buffer-same-window)))
 
-;; Same for vterm
+;; Same for the dedicated ghostel terminal (`aero/ghostel-dedicated-toggle')
 
 (aero/configure-side-window
- :regex "\\*vterminal.*"
+ :regex "\\*ghostel-dedicated\\*"
  :side bottom
  :height 23)
 
@@ -2088,7 +2088,7 @@ instead of using cached settings."
 ;; Set up 1-column window margins on each side for visual breathing room. These
 ;; are buffer-local defaults rather than a hook calling `set-window-margins',
 ;; so Emacs applies them when the buffer is displayed, before any terminal
-;; (ghostel, vterm) is sized to the window. A hook that set the margins
+;; (ghostel) is sized to the window. A hook that set the margins
 ;; afterwards left the terminal 2 columns wider than the visible text area,
 ;; since nothing resizes a terminal when only the margins change.
 
@@ -2193,7 +2193,7 @@ Skips update entirely when Emacs has no OS focus."
 (setq global-hl-line-buffers
       '(not (or (lambda (b) (buffer-local-value 'cursor-face-highlight-mode b))
                 (lambda (b) (string-match-p "\\` " (buffer-name b)))
-                (lambda (b) (eq (buffer-local-value 'major-mode b) 'vterm-mode))
+                (lambda (b) (eq (buffer-local-value 'major-mode b) 'ghostel-mode))
                 minibufferp)))
 
 (defun aero/suggest-other-faces (func &rest args)
@@ -3334,70 +3334,11 @@ Show status and update submodules."
     (funcall f proc (xterm-color-filter string)))
   (advice-add 'compilation-filter :around #'aero/advice-compilation-filter))
 
-;;;; vterm
+;;;; Ghostel
 
-;; Note: vterm requires libvterm-dev, which may not be installed. See
-;; https://github.com/akermu/emacs-libvterm for full install instructions. Also
-;; requires shell-side configuration.
+;; Terminal backend for `aero-claude' and my general-purpose terminals.
 
-(when (bound-and-true-p module-file-suffix)  ; Requires Emacs modules
-  (package! vterm :borg "akermu/emacs-libvterm" :defer t
-    :after (general)
-    :custom
-    (vterm-max-scrollback 5000)
-    (vterm-kill-buffer-on-exit t)
-    (vterm-term-environment-variable "xterm-256color") ; Better TUI compatibility
-
-    :init
-    ;; HACK vterm clumsily forces vterm-module.so to compile when the package is loaded. This is
-    ;; necessary to prevent compilation when use-package is evaluated during byte- or
-    ;; native-compilation of _this_ file.
-    (when noninteractive
-      (advice-add #'vterm-module-compile :override #'ignore)
-      (provide 'vterm-module))
-
-    (aero-leader-def
-      "S'" 'vterm)
-
-    :config
-    ;; disable smartparens in vterm and let vterm handle ) natively
-    (add-hook 'vterm-mode-hook
-              (lambda ()
-                (setq-local evil-insert-state-cursor 'bar)
-                (smartparens-mode -1)
-                (evil-local-set-key 'insert ")" #'vterm--self-insert)
-                (evil-insert-state)))
-
-    ;; bind Shift-Enter to insert literal newline (Ctrl-J)
-    (define-key vterm-mode-map (kbd "<S-return>")
-      (lambda ()
-        (interactive)
-        (vterm-send-key "j" nil nil t)))))
-
-;;;;; multi-vterm
-
-;; Makes it easier to run multiple vterm instances at once, especially
-;; per-project
-
-(package! multi-vterm :borg "suonlight/multi-vterm" :defer t
-  :after (vterm general)
-  :init
-  (aero-leader-def
-    "`" 'multi-vterm-dedicated-toggle
-    "p`" 'multi-vterm-project)
-
-  :config
-  (aero-mode-leader-def 'vterm-mode-map
-    "c" 'multi-vterm
-    "n" 'multi-vterm-next
-    "p" 'multi-vterm-prev))
-
-;;;;; Ghostel
-
-;; Terminal backend for `aero-claude'. Prefer it over vterm, whose redraw
-;; recentering breaks scrolling during output.
-
-;; Mirrors `aero-claude''s `C-<escape>' -> `vterm-send-escape' convenience.
+;; `C-<escape>' sends a literal escape to the terminal.
 ;; By default ghostel's own terminal-key encoder claims every modified key
 ;; including `C-<escape>', sending it on as an encoded Ctrl+Escape sequence
 ;; (Kitty keyboard protocol) rather than a bare ESC byte -- most programs
@@ -3477,10 +3418,49 @@ Show status and update submodules."
      title)
    body))
 
+;; Dedicated terminal: one persistent bottom-split terminal, toggled with a
+;; single key. The side-window rule for its buffer name lives in the window
+;; section above.
+(defun aero/ghostel-dedicated-toggle ()
+  "Hide the dedicated ghostel terminal if visible, else show it."
+  (interactive)
+  (if-let* ((win (get-buffer-window "*ghostel-dedicated*")))
+      (delete-window win)
+    (let ((ghostel-buffer-name "*ghostel-dedicated*"))
+      (ghostel))))
+
+;; Shift-Return inserts a newline instead of submitting. Claude Code understands
+;; the encoded Shift+Return; a plain shell does not (zsh's vi mode reads the
+;; escape sequence as ESC plus keys), so it gets a literal C-j. The key is in
+;; `ghostel-keymap-exceptions' so ghostel's own encoder does not claim it first.
+(defvar aero/claude--id)
+(defun aero/ghostel-send-newline ()
+  "Send a newline to the terminal in the current ghostel buffer."
+  (interactive)
+  (if (bound-and-true-p aero/claude--id)
+      (ghostel-send-key "return" "shift")
+    (ghostel-send-key "j" "ctrl")))
+
+;; Smartparens would pair brackets in the terminal's input; leave that to the
+;; shell. Its global mode enables after major-mode hooks run, so opt the mode
+;; out via `sp-ignore-modes-list' instead of toggling the minor mode.
+(with-eval-after-load 'smartparens
+  (add-to-list 'sp-ignore-modes-list 'ghostel-mode))
+
+(defun aero/ghostel-setup-input ()
+  "Use a bar cursor in insert state and send `)' straight to the terminal."
+  (setq-local evil-insert-state-cursor 'bar)
+  (evil-local-set-key 'insert ")" #'ghostel--self-insert))
+
 (package! ghostel :borg "dakra/ghostel" :defer t
   :commands (ghostel)
+  :init
+  (aero-leader-def
+    "S'" 'ghostel
+    "`" 'aero/ghostel-dedicated-toggle
+    "p`" 'ghostel-project)
   :custom
-  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "C-f" "M-x" "M-:" "C-\\" "C-<escape>" "C-g"))
+  (ghostel-keymap-exceptions '("C-c" "C-x" "C-u" "C-h" "C-f" "M-x" "M-:" "C-\\" "C-<escape>" "S-<return>" "C-g"))
   (ghostel-notification-functions '(aero/ghostel-notify))
   (ghostel-program-status-functions
    '(aero/ghostel-status-mode-line ghostel-status-notify))
@@ -3488,12 +3468,14 @@ Show status and update submodules."
    '((working . "◐%c") (progress . "%p%%%c") (blocked . "✋%c")
      (permission . "🔒%c") (question . "❓%c") (auth . "🔑%c")
      (done . "●%c") (error . "❌%c")))
-  :hook (ghostel-mode . aero/ghostel-disable-nobreak-highlight)
+  :hook ((ghostel-mode . aero/ghostel-disable-nobreak-highlight)
+         (ghostel-mode . aero/ghostel-setup-input))
   :config
   (unless (timerp aero/ghostel-spin-timer)
     (setq aero/ghostel-spin-timer
           (run-with-timer 0.5 0.5 #'aero/ghostel-spin-working)))
   (define-key ghostel-mode-map (kbd "C-<escape>") #'aero/ghostel-send-escape)
+  (define-key ghostel-mode-map (kbd "<S-return>") #'aero/ghostel-send-newline)
   (define-key ghostel-mode-map (kbd "C-x C-e") #'aero/ghostel-send-edit-in-editor))
 
 ;; These are built-in to Ghostel but need separate config
