@@ -15,6 +15,7 @@
 ;;; Code:
 
 (declare-function aero/claude--project-name "aero-claude")
+(declare-function aero/claude--pinned-p "aero-claude")
 
 (defgroup aero/modeline nil
   "A minimal mode-line with useful information."
@@ -70,6 +71,10 @@
 
 (defface aero/modeline-read-only '((t (:inherit (warning))))
   "Face used for the \\='buffer read-only\\=' indicator symbol in the mode-line."
+  :group 'aero/modeline)
+
+(defface aero/modeline-pinned '((t (:inherit (warning))))
+  "Face used for the pinned star on a pinned Claude session in the mode-line."
   :group 'aero/modeline)
 
 (defface aero/modeline-remote '((t (:inherit (font-lock-keyword-face :weight bold))))
@@ -288,6 +293,12 @@ Truncates long names to ensure other modeline segments remain visible."
              ")"))
           "  "))
 
+(defun aero/modeline-segment-pinned ()
+  "Displays a star when the current buffer is a pinned Claude session."
+  (when (and (bound-and-true-p aero/claude--id)
+             (aero/claude--pinned-p aero/claude--id))
+    (concat (propertize "★" 'face 'aero/modeline-pinned) " ")))
+
 (defun aero/modeline-segment-process ()
   "Displays the current value of `mode-line-process' in the mode-line."
   (when mode-line-process
@@ -364,7 +375,8 @@ Truncates long names to ensure other modeline segments remain visible."
 
                       ;; Right
                       (format-mode-line
-                       '((:eval (aero/modeline-segment-process))
+                       '((:eval (aero/modeline-segment-pinned))
+                         (:eval (aero/modeline-segment-process))
                          (:eval (aero/modeline-segment-lsp))
                          (:eval (aero/modeline-segment-flymake))
                          (:eval (aero/modeline-segment-git-state))
