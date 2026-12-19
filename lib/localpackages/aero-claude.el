@@ -324,29 +324,30 @@ stored under the buffer's current session id, not the stale launch id."
 ;; knows the buffer through CLAUDE_EMACS_ID, which hooks inherit. verified
 ;; 2026-12-14: an inline --settings SessionStart hook fires on /clear with
 ;; source "clear" and the new session_id.
+;;
+;; pins are keyed by session id and stay on the old session: to the user /clear
+;; means starting a fresh session, and the old one remains pinned and resumable
+;; from the picker in a new buffer.
 
 ;;;###autoload
 (defun aero/claude-rebind (launch-id new-id)
   "Point the buffer launched as LAUNCH-ID at session NEW-ID after /clear.
 Resets everything derived from the old session: transcript, title, busy and
-finished-turn tracking. A pin moves with the buffer. Return the naming
+finished-turn tracking. A pin belongs to the session, not the buffer, so it
+stays on the old session and the new one starts unpinned. Return the naming
 prompt as a string when the session was launched without one, so the hook
 can give it to Claude as context, else nil."
   (when-let* ((buf (aero/claude--buffer-for launch-id)))
     (with-current-buffer buf
       (unless (equal new-id aero/claude--id)
-        (let ((old aero/claude--id))
-          (when (aero/claude--pinned-p old)
-            (aero/claude--toggle-pin old)
-            (aero/claude--toggle-pin new-id))
-          (setq aero/claude--id new-id
-                aero/claude--file nil
-                aero/claude--title nil
-                aero/claude--was-busy nil
-                aero/claude--finished-at nil
-                aero/claude--started (float-time))
-          (rename-buffer (aero/claude--buffer-name aero/claude--root nil) t)
-          (run-with-idle-timer 0 nil #'aero/claude-list-nudge)))
+        (setq aero/claude--id new-id
+              aero/claude--file nil
+              aero/claude--title nil
+              aero/claude--was-busy nil
+              aero/claude--finished-at nil
+              aero/claude--started (float-time))
+        (rename-buffer (aero/claude--buffer-name aero/claude--root nil) t)
+        (run-with-idle-timer 0 nil #'aero/claude-list-nudge))
       (unless aero/claude--named-at-launch
         aero/claude--naming-prompt))))
 
