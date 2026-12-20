@@ -2713,15 +2713,10 @@ Show status and update submodules."
   :config
   (sp-local-pair 'gfm-mode "- [ " "]"))
 
-;;;;; Markdown-toc
-
-(package! markdown-toc :borg "ardumont/markdown-toc"
-  :commands (markdown-toc-generate-toc markdown-toc-refresh-toc))
-
 ;;;; Yaml
 
-(package! yaml-mode :borg "yoshiki/yaml-mode"
-  :mode "\\.ya?ml\\'")
+;; Built in, using the tree-sitter yaml grammar
+(add-to-list 'auto-mode-alist '("\\.ya?ml\\'" . yaml-ts-mode))
 
 ;;;; Web mode (HTML, CSS, JS)
 
@@ -2898,35 +2893,6 @@ Show status and update submodules."
   (setq-default python-shell-interpreter "python3")
   (setq-default python-indent-offset 4))
 
-;;;;; Flymake-mypy
-
-;; Some type checking via Flymake. Must be added after eglot so eglot doesn't
-;; clobber it.
-
-(package! flymake-mypy :borg "com4/flymake-mypy"
-  :after (eglot flymake)
-  :init
-  (add-hook 'eglot-managed-mode-hook
-            (lambda ()
-              (when (derived-mode-p 'python-base-mode)
-                (flymake-mypy-enable)))))
-
-;;;;; Flymake-ruff
-
-;; Some type checking via Flymake. Must be added after eglot so eglot doesn't
-;; clobber it.
-
-(package! flymake-ruff :borg "erickgnavar/flymake-ruff"
-  :after (eglot flymake)
-  :functions (flymake-ruff-load)
-  :init
-  (with-eval-after-load 'eglot
-    (add-hook 'eglot-managed-mode-hook
-              (lambda ()
-                (when (derived-mode-p 'python-base-mode)
-                  (setq python-flymake-command '("ruff" "--quiet" "--stdin-filename=stdin" "-"))
-                  (flymake-ruff-load))))))
-
 ;;;; TOML
 
 ;; Built in, using the tree-sitter toml grammar
@@ -2936,7 +2902,8 @@ Show status and update submodules."
 
 ;; Compose files are plain YAML, so use the built-in tree-sitter mode
 (add-to-list 'auto-mode-alist '("docker-compose.*\\.ya?ml\\'" . yaml-ts-mode))
-(package! dockerfile-mode :borg "spotify/dockerfile-mode" :mode "Dockerfile[a-zA-Z.-]*\\'")
+;; Dockerfiles use the built-in tree-sitter mode too
+(add-to-list 'auto-mode-alist '("Dockerfile[a-zA-Z.-]*\\'" . dockerfile-ts-mode))
 
 ;;;; AppleScript
 

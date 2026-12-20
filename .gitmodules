@@ -58,10 +58,6 @@
 	path = lib/drones/dash
 	url = https://github.com/magnars/dash.el.git
 	ignore = untracked
-[submodule "dockerfile-mode"]
-	path = lib/drones/dockerfile-mode
-	url = https://github.com/spotify/dockerfile-mode.git
-	ignore = untracked
 [submodule "el2md"]
 	path = lib/drones/el2md
 	url = https://gitlab.com/thornjad/el2md
@@ -109,14 +105,6 @@
 [submodule "f"]
 	path = lib/drones/f
 	url = https://github.com/rejeep/f.el.git
-	ignore = untracked
-[submodule "flymake-mypy"]
-	path = lib/drones/flymake-mypy
-	url = https://github.com/com4/flymake-mypy.git
-	ignore = untracked
-[submodule "flymake-ruff"]
-	path = lib/drones/flymake-ruff
-	url = https://github.com/erickgnavar/flymake-ruff.git
 	ignore = untracked
 [submodule "flyspell-correct"]
 	path = lib/drones/flyspell-correct
@@ -208,10 +196,6 @@
 [submodule "markdown-mode"]
 	path = lib/drones/markdown-mode
 	url = https://github.com/jrblevin/markdown-mode.git
-	ignore = untracked
-[submodule "markdown-toc"]
-	path = lib/drones/markdown-toc
-	url = https://github.com/ardumont/markdown-toc.git
 	ignore = untracked
 [submodule "orderless"]
 	path = lib/drones/orderless
@@ -340,10 +324,6 @@
 [submodule "xterm-color"]
 	path = lib/drones/xterm-color
 	url = https://github.com/atomontage/xterm-color.git
-	ignore = untracked
-[submodule "yaml-mode"]
-	path = lib/drones/yaml-mode
-	url = https://github.com/yoshiki/yaml-mode.git
 	ignore = untracked
 [submodule "yasnippet"]
 	path = lib/drones/yasnippet
