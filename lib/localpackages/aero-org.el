@@ -746,9 +746,9 @@ skipped here entirely."
 
 ;; Show formatting markers when point is near
 
-(package! org-appear :borg "awth13/org-appear"
+(package! aero-org-appear :localpackage
   :custom (org-hide-emphasis-markers t)
-  :hook (org-mode . org-appear-mode))
+  :hook (org-mode . aero-org-appear-mode))
 
 ;;;; Org-modern
 
@@ -811,18 +811,18 @@ skipped here entirely."
   :hook ((org-mode . evil-org-mode)
          (org-agenda-mode . aero/evil-org-agenda-mode)))
 
-;;;; Org-fancy-priorities
+;;;; Org-priorities
 
 ;; Custom display of org priorities
 
-(package! org-fancy-priorities :borg "harrybournis/org-fancy-priorities"
+(package! aero-org-priorities :localpackage
   :after (org)
-  :hook (org-mode . org-fancy-priorities-mode)
+  :hook (org-mode . aero-org-priorities-mode)
   :custom
 
   ;; Based on the Eisenhower matrix. "!" means urgent, arrows represent importance. "_" is a
   ;; "backburner" lowest priority. #A is an emergency priority, likely overriding other tasks.
-  (org-fancy-priorities-list '("!!↑↑" "!↑" "!↓" "↑" "·" "↓" "_")))
+  (aero-org-priorities-list '("!!↑↑" "!↑" "!↓" "↑" "·" "↓" "_")))
 
 ;;;; Org-super-agenda
 

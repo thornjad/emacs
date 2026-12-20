@@ -1577,19 +1577,8 @@ Runs the \\='docker-restart\\=' target from the same Makefile as
 
 ;; Gives us the `M-n` and `M-p` symbol-following ability
 
-(package! smartscan :borg "mickeynp/smart-scan"
-  :hook ((prog-mode org-mode) . smartscan-mode)
-  :config
-  (advice-add 'smartscan-symbol-go-forward :around #'aero/advice-disable-subword)
-  (advice-add 'smartscan-symbol-go-backward :around #'aero/advice-disable-subword))
-
-;; Advice to disabled subword-mode used during scanning
-(defun aero/advice-disable-subword (orig-fun &rest args)
-  "Disable `subword-mode' around the given function."
-  (let ((original-mode subword-mode))
-    (subword-mode -1)
-    (apply orig-fun args)
-    (subword-mode original-mode)))
+(package! aero-smartscan :localpackage
+  :hook ((prog-mode org-mode) . aero-smartscan-mode))
 
 ;;;;; Undo-tree
 
@@ -1695,22 +1684,19 @@ Truncates long names to keep tab bar manageable."
 
 ;; Jump to windows by number. 1 is the upper-left-most
 
-(package! winum :borg "deb0ch/emacs-winum"
-  :defer 5
+(package! aero-winum :localpackage
   :after (general which-key)
-  :init
-  (winum-mode)
   :config
   (aero-leader-def
-    "1" '(winum-select-window-1 :wk "window-1")
-    "2" '(winum-select-window-2 :wk "window-2")
-    "3" '(winum-select-window-3 :wk "window-3")
-    "4" '(winum-select-window-4 :wk "window-4")
-    "5" '(winum-select-window-5 :wk "window-5")
-    "6" '(winum-select-window-6 :wk "window-6")
-    "7" '(winum-select-window-7 :wk "window-7")
-    "8" '(winum-select-window-8 :wk "window-8")
-    "9" '(winum-select-window-9 :wk "window-9")))
+    "1" '(aero-winum-select-1 :wk "window-1")
+    "2" '(aero-winum-select-2 :wk "window-2")
+    "3" '(aero-winum-select-3 :wk "window-3")
+    "4" '(aero-winum-select-4 :wk "window-4")
+    "5" '(aero-winum-select-5 :wk "window-5")
+    "6" '(aero-winum-select-6 :wk "window-6")
+    "7" '(aero-winum-select-7 :wk "window-7")
+    "8" '(aero-winum-select-8 :wk "window-8")
+    "9" '(aero-winum-select-9 :wk "window-9")))
 
 ;;;; Company completions
 
@@ -1903,9 +1889,9 @@ Truncates long names to keep tab bar manageable."
 ;; for example, you visit a file, change something, then undo the change, this
 ;; package ensures the buffer doesn't think its still modified.
 
-(package! unmodified-buffer :borg "arthurcgusmao/unmodified-buffer"
+(package! aero-unmodified-buffer :localpackage
   :defer 1
-  :hook ((prog-mode text-mode) . unmodified-buffer-mode))
+  :hook ((prog-mode text-mode) . aero-unmodified-buffer-mode))
 
 ;;;;; So-long mode
 
@@ -2265,32 +2251,21 @@ Skips update entirely when Emacs has no OS focus."
   (declare-function global-formfeeder-mode "formfeeder.el")
   (global-formfeeder-mode 1))
 
-;;;; Highlight-thing
+;;;; Highlight
 
-;; Highlight the current thing at point, kind of like what lsp-ui does for some
-;; languages, but in all buffers and modes.
+;; Highlight other occurrences of the symbol at point (prog modes only, kind of
+;; like what lsp-ui does for some languages), and of the active selection in
+;; every visible window. Very useful for comparing and editing multiple
+;; instances of the same thing. In large buffers only the lines near point are
+;; searched. Lives in `aero-highlight` (`lib/localpackages/`).
 
-;; We set `highlight-thing-limit-to-region-in-large-buffers` so that in large
-;; buffers, only look at nearby lines
-
-(package! highlight-thing :borg "fgeller/highlight-thing.el"
-  :hook (prog-mode . highlight-thing-mode)
-  :commands (highlight-thing-mode)
+(package! aero-highlight :localpackage
+  :hook (prog-mode . aero-highlight-mode)
   :custom
-  (highlight-thing-delay-seconds 0.5)
-  (highlight-thing-narrow-region-lines 70)
-  (highlight-thing-large-buffer-limit 5000)
-  (highlight-thing-limit-to-region-in-large-buffers-p t))
-
-;;;; Selection highlight
-
-;; Shows all matching selections from region. Very useful for comparing and
-;; editing multiple instances of the same thing.
-
-(package! selection-highlight-mode
-  :borg "balloneij/selection-highlight-mode"
-  :hook (prog-mode . selection-highlight-mode)
-  :custom (selection-highlight-mode-min-length 3))
+  (aero-highlight-delay 0.5)
+  (aero-highlight-context-lines 70)
+  (aero-highlight-large-buffer 5000)
+  (aero-highlight-selection-min-length 3))
 
 ;;;; Todo-light
 
@@ -3117,8 +3092,8 @@ Show status and update submodules."
 ;; idle timer is the real value here; it replaces flyspell's
 ;; post-command-hook so typing stays responsive.
 
-(package! flyspell-lazy :borg "rolandwalker/flyspell-lazy"
-  :hook ((flyspell-mode . flyspell-lazy-mode)))
+(package! aero-flyspell-lazy :localpackage
+  :hook (flyspell-mode . aero-flyspell-lazy-setup))
 
 ;;;;; Flyspell-correct
 
