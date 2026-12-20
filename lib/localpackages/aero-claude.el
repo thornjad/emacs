@@ -89,6 +89,8 @@ session; see `aero/claude-rebind'.")
   "Non-nil if the session was launched with the naming prompt.")
 (defvar-local aero/claude--file nil "Cached transcript file of this Claude buffer.")
 (defvar-local aero/claude--started nil "Float time this Claude buffer was started.")
+(defvar-local aero/claude--custom-seen nil
+  "Last /rename title read from this session's transcript, or nil.")
 (defvar-local aero/claude--was-busy nil "Whether the last tick saw this session working.")
 (defvar-local aero/claude--finished-at nil
   "Float time the last tick saw this session finish a turn out of sight.")
@@ -346,6 +348,7 @@ can give it to Claude as context, else nil."
         (setq aero/claude--id new-id
               aero/claude--file nil
               aero/claude--title nil
+              aero/claude--custom-seen nil
               aero/claude--was-busy nil
               aero/claude--finished-at nil
               aero/claude--started (float-time))
@@ -780,11 +783,11 @@ KIND is `custom' or `auto'. Lets a scan skip files unchanged since the last.")
                           aero/claude--title-cache)))
              per-file)))
 
-(defun aero/claude--transcript-titles (files)
+(defun aero/claude--transcript-titles (files &optional custom-only)
   "Return a hash from session id to a title found in transcript FILES.
 A latest custom-title (set by /rename or the desktop app) wins over the
-latest ai-title that Claude Code writes on its own. Only files changed
-since the last call are scanned."
+latest ai-title that Claude Code writes on its own. With CUSTOM-ONLY, drop
+the ai-titles. Only files changed since the last call are scanned."
   (aero/claude--scan-titles
    (cl-remove-if (lambda (f)
                    (let ((hit (gethash f aero/claude--title-cache))
@@ -798,8 +801,9 @@ since the last call are scanned."
       (dolist (rec (cddr (gethash f aero/claude--title-cache)))
         (pcase-let ((`(,id ,kind ,title) rec))
           (puthash id title (if (eq kind 'custom) custom auto)))))
-    (maphash (lambda (id title) (unless (gethash id custom) (puthash id title custom)))
-             auto)
+    (unless custom-only
+      (maphash (lambda (id title) (unless (gethash id custom) (puthash id title custom)))
+               auto))
     custom))
 
 (defun aero/claude--title-files (history)
@@ -1101,23 +1105,29 @@ not empty."
         (setq aero/claude--was-busy busy)))))
 
 (defun aero/claude--adopt-titles ()
-  "Title untitled live buffers from stored or transcript titles.
-Covers sessions whose MCP title call never landed and later /rename changes.
-The transcript scan runs only while some buffer lacks a title."
-  (let ((untitled (cl-remove-if (lambda (b) (buffer-local-value 'aero/claude--title b))
-                                (aero/claude--buffers))))
-    (when untitled
-      (let ((customs (aero/claude--transcript-titles
-                      (delq nil (mapcar (lambda (b)
-                                          (aero/claude--jsonl
-                                           (buffer-local-value 'aero/claude--id b)))
-                                        untitled)))))
-        (dolist (buf untitled)
-          (with-current-buffer buf
-            (when-let* ((title (or (aero/claude--stored-title aero/claude--id)
-                                   (gethash aero/claude--id customs))))
-              (setq aero/claude--title title)
-              (rename-buffer (aero/claude--buffer-name aero/claude--root title) t))))))))
+  "Apply stored or transcript titles to live buffers.
+A /rename writes a custom title to the transcript without telling Emacs, so
+every buffer's transcript is checked. A custom title that differs from the
+last one seen wins, so an MCP title set afterwards still holds until the next
+/rename. Untitled buffers also fall back to the stored title."
+  (let ((customs (aero/claude--transcript-titles
+                  (delq nil (mapcar (lambda (b)
+                                      (aero/claude--jsonl
+                                       (buffer-local-value 'aero/claude--id b)))
+                                    (aero/claude--buffers)))
+                  t)))
+    (dolist (buf (aero/claude--buffers))
+      (with-current-buffer buf
+        (let* ((custom (gethash aero/claude--id customs))
+               (renamed (and custom (not (equal custom aero/claude--custom-seen))))
+               (title (cond (renamed custom)
+                            (aero/claude--title nil)
+                            (t (aero/claude--stored-title aero/claude--id)))))
+          (setq aero/claude--custom-seen custom)
+          (when (and title (not (equal title aero/claude--title)))
+            (setq aero/claude--title title)
+            (aero/claude--store-title aero/claude--id title)
+            (rename-buffer (aero/claude--buffer-name aero/claude--root title) t)))))))
 
 (defun aero/claude--tick ()
   "Track turns and sleep sessions that qualify."
