@@ -58,10 +58,6 @@
 	path = lib/drones/dash
 	url = https://github.com/magnars/dash.el.git
 	ignore = untracked
-[submodule "el2md"]
-	path = lib/drones/el2md
-	url = https://gitlab.com/thornjad/el2md
-	ignore = untracked
 [submodule "elfeed"]
 	path = lib/drones/elfeed
 	url = https://github.com/skeeto/elfeed.git
@@ -117,10 +113,6 @@
 [submodule "flyspell-lazy"]
 	path = lib/drones/flyspell-lazy
 	url = https://github.com/rolandwalker/flyspell-lazy.git
-	ignore = untracked
-[submodule "formfeeder"]
-	path = lib/drones/formfeeder
-	url = https://github.com/thornjad/formfeeder.git
 	ignore = untracked
 [submodule "frame-local"]
 	path = lib/drones/frame-local
@@ -278,10 +270,6 @@
 [submodule "terraform-mode"]
 	path = lib/drones/terraform-mode
 	url = https://github.com/hcl-emacs/terraform-mode.git
-	ignore = untracked
-[submodule "todo-light"]
-	path = lib/drones/todo-light
-	url = https://github.com/thornjad/todo-light.git
 	ignore = untracked
 [submodule "ts"]
 	path = lib/drones/ts

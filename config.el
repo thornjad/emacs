@@ -2257,7 +2257,7 @@ Skips update entirely when Emacs has no OS focus."
 
 ;; Displays formfeed characters, which are often used by convention in Elisp
 
-(package! formfeeder :borg "thornjad/formfeeder"
+(package! formfeeder :localpackage
   :defer 2
   :defines (formfeeder-line-width)
   :config
@@ -2296,7 +2296,7 @@ Skips update entirely when Emacs has no OS focus."
 
 ;; Highlight todo and similar words
 
-(package! todo-light :borg "thornjad/todo-light"
+(package! todo-light :localpackage
   :defer 2
   :config (global-todo-light-mode +1))
 
@@ -2773,7 +2773,7 @@ Show status and update submodules."
 
 ;; Convert elisp files to markdown Readme files
 
-(package! el2md :borg "gitlab.com/thornjad/el2md"
+(package! el2md :localpackage
   :after (general)
   :commands (el2md-write-readme
              el2md-view-buffer
