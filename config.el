@@ -3394,6 +3394,26 @@ Show status and update submodules."
   (setq-local evil-insert-state-cursor 'bar)
   (evil-local-set-key 'insert ")" #'ghostel--self-insert))
 
+;; Ghostel auto-scrolls a window only while `ghostel--window-anchored-p' holds,
+;; which allows one line past the window's pixel height for the partial top line
+;; its pixel anchor leaves. A window can be bottom-aligned with one more line
+;; than that (seen at 70.9 rows, 72 lines to the end), so ghostel stops treating
+;; it as following: output no longer scrolls it, and point drifts from the
+;; terminal cursor, misplacing the Claude input cursor in that one window.
+;; Allow a second line of slack.
+(defun aero/ghostel-anchored-lenient (orig window &optional body-pixel-height)
+  "Treat WINDOW as anchored with two lines of slack, else defer to ORIG.
+ORIG is `ghostel--window-anchored-p', called with WINDOW and BODY-PIXEL-HEIGHT."
+  (or (funcall orig window body-pixel-height)
+      (with-current-buffer (window-buffer window)
+        (and (derived-mode-p 'ghostel-mode)
+             (ghostel--window-follows-p window)
+             (let ((rows (/ (float (or body-pixel-height
+                                       (window-body-height window t)))
+                            (with-selected-window window (default-line-height)))))
+               (<= (count-lines (window-start window) (point-max))
+                   (+ 2 (floor rows))))))))
+
 (package! ghostel :borg "dakra/ghostel" :defer t
   :commands (ghostel)
   :init
@@ -3416,6 +3436,7 @@ Show status and update submodules."
   (unless (timerp aero/ghostel-spin-timer)
     (setq aero/ghostel-spin-timer
           (run-with-timer 0.5 0.5 #'aero/ghostel-spin-working)))
+  (advice-add 'ghostel--window-anchored-p :around #'aero/ghostel-anchored-lenient)
   (define-key ghostel-mode-map (kbd "C-<escape>") #'aero/ghostel-send-escape)
   (define-key ghostel-mode-map (kbd "<S-return>") #'aero/ghostel-send-newline)
   (define-key ghostel-mode-map (kbd "C-x C-e") #'aero/ghostel-send-edit-in-editor))
