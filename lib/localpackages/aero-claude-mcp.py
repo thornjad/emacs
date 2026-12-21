@@ -21,8 +21,9 @@ import sys
 TOOL = {
     "name": "set_session_title",
     "description": (
-        "Set the title of this Claude Code session, shown in Emacs. Call once "
-        "per session, never again."
+        "Set the title of this Claude Code session, shown in Emacs. Call it "
+        "after the first reply, and again only when the session's task has "
+        "clearly changed."
     ),
     "inputSchema": {
         "type": "object",
@@ -128,9 +129,29 @@ def rebind():
                                  "additionalContext": prompt}})
 
 
+def prompt():
+    """UserPromptSubmit hook: give an untitled session a title from its prompt."""
+    try:
+        payload = json.load(sys.stdin)
+    except (json.JSONDecodeError, ValueError):
+        return
+    launch_id = os.environ.get("CLAUDE_EMACS_ID")
+    text = payload.get("prompt")
+    if not launch_id or not isinstance(text, str) or not text.strip():
+        return
+    expr = "(aero/claude-prompt-title %s %s)" % (elisp_string(launch_id), elisp_string(text[:400]))
+    try:
+        subprocess.run(["emacsclient", "-e", expr], capture_output=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        pass
+
+
 def main():
     if sys.argv[1:] == ["rebind"]:
         rebind()
+        return
+    if sys.argv[1:] == ["prompt"]:
+        prompt()
         return
     for line in sys.stdin:
         line = line.strip()

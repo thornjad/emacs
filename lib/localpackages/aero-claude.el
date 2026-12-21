@@ -6,7 +6,12 @@
 ;;
 ;; - every session gets a uuid chosen here (`--session-id'), so a buffer is tied
 ;;   to its transcript in ~/.claude/projects/ from the start.
-;; - claude names its own sessions through a tiny MCP tool
+;; - every session gets a title without relying on the model. sources rank
+;;   (`aero/claude--title-ranks'): /rename or an MCP call (latest wins), then
+;;   claude's own ai-title, then a provisional one cut from the first prompt by a
+;;   UserPromptSubmit hook. a lower source never replaces a higher one, and the
+;;   15 s tick adopts whatever the transcript holds.
+;; - claude can also rename itself through a tiny MCP tool
 ;;   (`aero-claude-mcp.py'), which calls `aero/claude-set-title' over
 ;;   emacsclient. launching with --mcp-config and --append-system-prompt-file
 ;;   keeps this scoped to sessions started from Emacs; nothing global changes.
@@ -64,8 +69,8 @@
   "This session runs inside Emacs. After your first reply, call the \
 mcp__aero__set_session_title tool once with a title of 3 to 6 words naming \
 the task: lowercase except proper nouns, no trailing punctuation. If the first \
-message gives no task yet, wait until the topic is clear. Never retitle the \
-session afterwards."
+message gives no task yet, wait until the topic is clear. Call it again later \
+only when the session's task has clearly changed."
   "Appended to the system prompt of sessions that have no title yet.")
 
 (defconst aero/claude--fork-naming-prompt
@@ -73,12 +78,15 @@ session afterwards."
 first reply in this fork, call the mcp__aero__set_session_title tool once with \
 a title of 3 to 6 words naming what this fork is about, which may differ from \
 the original conversation: lowercase except proper nouns, no trailing \
-punctuation. Never retitle the session afterwards."
+punctuation. Call it again later only when the fork's task has clearly \
+changed."
   "Appended to the system prompt of a forked session, which gets its own title.")
 
 (defvar-local aero/claude--id nil "Session id (uuid) of this Claude buffer.")
 (defvar-local aero/claude--root nil "Directory this Claude session runs in.")
 (defvar-local aero/claude--title nil "Title of this Claude session, or nil.")
+(defvar-local aero/claude--title-rank 0
+  "Rank of the source of `aero/claude--title'; see `aero/claude--title-ranks'.")
 (defvar-local aero/claude--launch-id nil
   "Session id this buffer's `claude' process was launched with.
 Fixed for the life of the process: it is `CLAUDE_EMACS_ID' in the
@@ -277,12 +285,28 @@ survive."
   "Return the title stored for session ID, or nil."
   (cdr (assoc id (plist-get (aero/claude--state) :titles))))
 
-(defun aero/claude--store-title (id title)
-  "Store TITLE for session ID."
-  (let ((state (aero/claude--state)))
+(defconst aero/claude--title-ranks
+  '((explicit . 3) (auto . 2) (prompt . 1))
+  "Rank of each title source; a lower source never replaces a higher one.
+`explicit' is a /rename, a Desktop rename or an MCP call, where the latest
+wins. `auto' is the ai-title Claude Code writes itself. `prompt' is the
+provisional title cut from the first prompt.")
+
+(defun aero/claude--stored-rank (id)
+  "Return the source rank stored for session ID; legacy entries rank explicit."
+  (or (cdr (assoc id (plist-get (aero/claude--state) :ranks)))
+      (alist-get 'explicit aero/claude--title-ranks)))
+
+(defun aero/claude--store-title (id title &optional rank)
+  "Store TITLE for session ID, with the source RANK (default explicit)."
+  (let ((state (aero/claude--state))
+        (rank (or rank (alist-get 'explicit aero/claude--title-ranks))))
     (plist-put state :titles
                (cons (cons id title)
                      (assoc-delete-all id (plist-get state :titles) #'equal)))
+    (plist-put state :ranks
+               (cons (cons id rank)
+                     (assoc-delete-all id (plist-get state :ranks) #'equal)))
     (aero/claude--state-save)))
 
 ;;; Buffer naming and titles
@@ -291,27 +315,56 @@ survive."
   "Return a short project name for ROOT."
   (file-name-nondirectory (directory-file-name root)))
 
-(defun aero/claude--buffer-name (root title)
-  "Return the buffer name for a session in ROOT with TITLE (may be nil)."
+(defun aero/claude--buffer-name (root title &optional id)
+  "Return the buffer name for a session in ROOT with TITLE (may be nil).
+Untitled sessions get a placeholder carrying the start of ID, so no two
+buffers compete for one name and ghostel and `rename-buffer' never stack
+`<N>' suffixes."
   (let ((project (aero/claude--project-name root)))
-    (if title
-        (format "*claude[%s]: %s*" project title)
-      (format "*claude[%s]*" project))))
+    (cond (title (format "*claude[%s]: %s*" project title))
+          (id (format "*claude[%s]: new %s*" project (substring id 0 (min 4 (length id)))))
+          (t (format "*claude[%s]*" project)))))
+
+(defun aero/claude--apply-title (title source)
+  "Give the current Claude buffer TITLE from SOURCE, if SOURCE ranks high enough.
+SOURCE is a key of `aero/claude--title-ranks'. A source ranking below the
+current title's never replaces it. Return non-nil if the title changed."
+  (let ((rank (alist-get source aero/claude--title-ranks)))
+    (when (and title (not (string-empty-p title))
+               (>= rank aero/claude--title-rank)
+               (not (equal title aero/claude--title)))
+      (setq aero/claude--title title
+            aero/claude--title-rank rank)
+      (aero/claude--store-title aero/claude--id title rank)
+      (rename-buffer (aero/claude--buffer-name aero/claude--root title) t)
+      t)))
 
 ;;;###autoload
 (defun aero/claude-set-title (id title)
   "Title the session of ID as TITLE. Called by the MCP helper through emacsclient.
 ID is the launch id from `CLAUDE_EMACS_ID', so after /clear the title is
 stored under the buffer's current session id, not the stale launch id."
-  (let ((buf (aero/claude--buffer-for id)))
-    (aero/claude--store-title
-     (if buf (buffer-local-value 'aero/claude--id buf) id) title)
-    (when buf
-      (with-current-buffer buf
-        (setq aero/claude--title title)
-        (rename-buffer (aero/claude--buffer-name aero/claude--root title) t))))
+  (if-let* ((buf (aero/claude--buffer-for id)))
+      (with-current-buffer buf (aero/claude--apply-title title 'explicit))
+    (aero/claude--store-title id title))
   (aero/claude-list-nudge)
   title)
+
+;;;###autoload
+(defun aero/claude-prompt-title (launch-id prompt)
+  "Give the untitled session launched as LAUNCH-ID a title cut from PROMPT.
+Called by the UserPromptSubmit hook so a session has a name from its first
+prompt on; the ai-title or an MCP call replaces it later. Slash commands are
+not names."
+  (when-let* ((buf (aero/claude--buffer-for launch-id))
+              (text (string-trim (replace-regexp-in-string "[ \t\n\r]+" " " prompt))))
+    (with-current-buffer buf
+      (when (and (null aero/claude--title)
+                 (not (string-empty-p text))
+                 (not (string-prefix-p "/" text)))
+        (aero/claude--apply-title (aero/claude--truncate text 50) 'prompt)
+        (aero/claude-list-nudge)))
+    nil))
 
 ;;; Rebinding after /clear
 
@@ -348,11 +401,12 @@ can give it to Claude as context, else nil."
         (setq aero/claude--id new-id
               aero/claude--file nil
               aero/claude--title nil
+              aero/claude--title-rank 0
               aero/claude--custom-seen nil
               aero/claude--was-busy nil
               aero/claude--finished-at nil
               aero/claude--started (float-time))
-        (rename-buffer (aero/claude--buffer-name aero/claude--root nil) t)
+        (rename-buffer (aero/claude--buffer-name aero/claude--root nil aero/claude--launch-id) t)
         (run-with-idle-timer 0 nil #'aero/claude-list-nudge))
       (unless aero/claude--named-at-launch
         aero/claude--naming-prompt))))
@@ -379,6 +433,7 @@ FORK non-nil selects the prompt for a forked session."
                  (:aero (:command "python3"
                          :args ,(vector (expand-file-name "aero-claude-mcp.py"
                                                           aero/claude--dir))
+                         :alwaysLoad t
                          :env (:CLAUDE_EMACS_ID "${CLAUDE_EMACS_ID}"))))))
       (insert "\n"))
     (with-temp-file prompt
@@ -389,14 +444,15 @@ FORK non-nil selects the prompt for a forked session."
 (defun aero/claude--settings-json ()
   "Return the --settings JSON applied to Emacs sessions only."
   (json-serialize
-   `(:tui "default"
-     :hooks (:SessionStart
-             [(:matcher "clear"
-               :hooks [(:type "command"
-                        :command ,(format "python3 %s rebind"
-                                          (shell-quote-argument
-                                           (expand-file-name "aero-claude-mcp.py"
-                                                             aero/claude--dir))))])]))))
+   (let ((script (shell-quote-argument
+                  (expand-file-name "aero-claude-mcp.py" aero/claude--dir))))
+     `(:tui "default"
+       :hooks (:SessionStart
+               [(:matcher "clear"
+                 :hooks [(:type "command" :command ,(format "python3 %s rebind" script))])]
+               :UserPromptSubmit
+               [(:hooks [(:type "command"
+                          :command ,(format "python3 %s prompt" script))])])))))
 
 (defun aero/claude--command (id resume fork name-p)
   "Return the argv for session ID.
@@ -443,8 +499,8 @@ the known title; without one Claude is asked to name the session."
          (default-directory root)
          (ghostel-shell (aero/claude--command id resume fork (or fork (null title))))
          ;; a non-numeric prefix always creates a fresh buffer
-         (ghostel-buffer-name (aero/claude--buffer-name root title)))
-    (when title (aero/claude--store-title id title))
+         (ghostel-buffer-name (aero/claude--buffer-name root title id)))
+    (when title (aero/claude--store-title id title (aero/claude--stored-rank id)))
     (when fork (aero/claude--mark-fork id))
     (ghostel '(4))
     (setq aero/claude--id id
@@ -452,6 +508,7 @@ the known title; without one Claude is asked to name the session."
           aero/claude--named-at-launch (or fork (null title))
           aero/claude--root root
           aero/claude--title title
+          aero/claude--title-rank (if title (aero/claude--stored-rank id) 0)
           aero/claude--started (float-time))
     (aero/claude--configure-buffer)
     (aero/claude--ensure-timer)
@@ -783,11 +840,11 @@ KIND is `custom' or `auto'. Lets a scan skip files unchanged since the last.")
                           aero/claude--title-cache)))
              per-file)))
 
-(defun aero/claude--transcript-titles (files &optional custom-only)
-  "Return a hash from session id to a title found in transcript FILES.
-A latest custom-title (set by /rename or the desktop app) wins over the
-latest ai-title that Claude Code writes on its own. With CUSTOM-ONLY, drop
-the ai-titles. Only files changed since the last call are scanned."
+(defun aero/claude--transcript-title-tables (files)
+  "Return (CUSTOM . AUTO), hashes from session id to a title in transcript FILES.
+CUSTOM holds the latest custom-title (set by /rename or the desktop app), AUTO
+the latest ai-title that Claude Code writes on its own. Only files changed
+since the last call are scanned."
   (aero/claude--scan-titles
    (cl-remove-if (lambda (f)
                    (let ((hit (gethash f aero/claude--title-cache))
@@ -801,9 +858,14 @@ the ai-titles. Only files changed since the last call are scanned."
       (dolist (rec (cddr (gethash f aero/claude--title-cache)))
         (pcase-let ((`(,id ,kind ,title) rec))
           (puthash id title (if (eq kind 'custom) custom auto)))))
-    (unless custom-only
-      (maphash (lambda (id title) (unless (gethash id custom) (puthash id title custom)))
-               auto))
+    (cons custom auto)))
+
+(defun aero/claude--transcript-titles (files)
+  "Return a hash from session id to a title found in transcript FILES.
+A custom-title wins over an ai-title; see `aero/claude--transcript-title-tables'."
+  (pcase-let ((`(,custom . ,auto) (aero/claude--transcript-title-tables files)))
+    (maphash (lambda (id title) (unless (gethash id custom) (puthash id title custom)))
+             auto)
     custom))
 
 (defun aero/claude--title-files (history)
@@ -955,6 +1017,7 @@ misreports activity."
 (defun aero/claude--sessions ()
   "Return all known sessions, ordered pinned, live, then history.
 Each is a plist with :id :title :root :mtime :pinned and :buffer."
+  (aero/claude--ensure-timer)
   (let* ((hist-files (aero/claude--history-files))
          (customs (aero/claude--transcript-titles (aero/claude--title-files hist-files)))
          (seen (make-hash-table :test 'equal))
@@ -1146,39 +1209,64 @@ not empty."
         (setq aero/claude--was-busy busy)))))
 
 (defun aero/claude--adopt-titles ()
-  "Apply stored or transcript titles to live buffers.
+  "Apply stored or transcript titles to live buffers, so none stays unnamed.
 A /rename writes a custom title to the transcript without telling Emacs, so
 every buffer's transcript is checked. A custom title that differs from the
 last one seen wins, so an MCP title set afterwards still holds until the next
-/rename. Untitled buffers also fall back to the stored title."
-  (let ((customs (aero/claude--transcript-titles
-                  (delq nil (mapcar (lambda (b)
-                                      (aero/claude--jsonl
-                                       (buffer-local-value 'aero/claude--id b)))
-                                    (aero/claude--buffers)))
-                  t)))
+/rename. Otherwise an untitled buffer takes its stored title, then the ai-title
+Claude Code writes itself, which also refreshes a title that came from an
+ai-title or the first prompt but never replaces an explicit one. One buffer
+failing never stops the rest."
+  (pcase-let ((`(,customs . ,autos)
+               (aero/claude--transcript-title-tables
+                (delq nil (mapcar (lambda (b)
+                                    (aero/claude--jsonl
+                                     (buffer-local-value 'aero/claude--id b)))
+                                  (aero/claude--buffers))))))
     (dolist (buf (aero/claude--buffers))
-      (with-current-buffer buf
-        (let* ((custom (gethash aero/claude--id customs))
-               (renamed (and custom (not (equal custom aero/claude--custom-seen))))
-               (title (cond (renamed custom)
-                            (aero/claude--title nil)
-                            (t (aero/claude--stored-title aero/claude--id)))))
-          (setq aero/claude--custom-seen custom)
-          (when (and title (not (equal title aero/claude--title)))
-            (setq aero/claude--title title)
-            (aero/claude--store-title aero/claude--id title)
-            (rename-buffer (aero/claude--buffer-name aero/claude--root title) t)))))))
+      (condition-case err
+          (with-current-buffer buf
+            (let* ((custom (gethash aero/claude--id customs))
+                   (renamed (and custom (not (equal custom aero/claude--custom-seen)))))
+              ;; a buffer titled before ranks existed has none yet
+              (when (and aero/claude--title (zerop aero/claude--title-rank))
+                (setq aero/claude--title-rank (aero/claude--stored-rank aero/claude--id)))
+              (setq aero/claude--custom-seen custom)
+              (cond (renamed (aero/claude--apply-title custom 'explicit))
+                    ((and (null aero/claude--title)
+                          (aero/claude--stored-title aero/claude--id))
+                     (let ((rank (aero/claude--stored-rank aero/claude--id)))
+                       (setq aero/claude--title (aero/claude--stored-title aero/claude--id)
+                             aero/claude--title-rank rank)
+                       (rename-buffer (aero/claude--buffer-name
+                                       aero/claude--root aero/claude--title)
+                                      t)))
+                    (t (aero/claude--apply-title
+                        (gethash aero/claude--id autos) 'auto)))))
+        (error (message "aero-claude title for %s: %S" (buffer-name buf) err))))))
 
 (defun aero/claude--tick ()
-  "Track turns and sleep sessions that qualify."
-  (with-demoted-errors "aero-claude tick: %S"
-    (aero/claude--adopt-titles)
-    (aero/claude--track-turns)
-    (aero/claude--sleep-pass)))
+  "Track turns and sleep sessions that qualify.
+A quit (C-g) during a run is swallowed: left to escape, it would leave the
+repeating timer marked triggered and never rescheduled."
+  (condition-case nil
+      (with-demoted-errors "aero-claude tick: %S"
+        (aero/claude--adopt-titles)
+        (aero/claude--track-turns)
+        (aero/claude--sleep-pass))
+    (quit nil)))
+
+(defun aero/claude--timer-stuck-p ()
+  "Return non-nil if the tick timer was triggered long ago and never rescheduled."
+  (and (timerp aero/claude--timer)
+       (timer--triggered aero/claude--timer)
+       (> (- (float-time) (float-time (timer--time aero/claude--timer))) 60)))
 
 (defun aero/claude--ensure-timer ()
-  "Start the periodic tick if not already running."
+  "Start the periodic tick if not running, and replace one that got stuck."
+  (when (aero/claude--timer-stuck-p)
+    (cancel-timer aero/claude--timer)
+    (setq aero/claude--timer nil))
   (unless (timerp aero/claude--timer)
     (setq aero/claude--timer (run-with-timer 15 15 #'aero/claude--tick))))
 
