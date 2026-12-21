@@ -346,7 +346,7 @@ ORIG, TYPE, MESSAGE and ARGS are those of `display-warning'."
   (org-fontify-quote-and-verse-blocks t)
   (org-insert-heading-respect-content t) ; insert headings after current subtree
   (org-fold-catch-invisible-edits 'smart) ; don't accidentally remove hidden text
-  (org-startup-with-inline-images t) ; default to showing images on startup
+  (org-startup-with-link-previews t) ; show images on startup (org 9.8 name; the old inline-images alias loses :custom values)
   (org-startup-indented t)
   (org-log-done 'time) ; log time when item is marked done
   (org-log-into-drawer t) ; put logs in LOGBOOK
