@@ -896,6 +896,48 @@ command, so take the cwd from the first record that has one."
     (cons (float-time (file-attribute-modification-time (file-attributes file)))
           (cons root "untitled"))))
 
+(defvar aero/claude--reply-cache (make-hash-table :test 'equal)
+  "Map from jsonl file to (STAMP . TIME) of its last assistant record.
+STAMP is (MTIME . SIZE), so an unchanged file is never re-read.")
+
+(defun aero/claude--last-reply-time (file)
+  "Return the time of the last Claude reply in jsonl FILE, or nil.
+Reads from the end in growing chunks, up to 4 MiB, for the last assistant
+record and its timestamp."
+  (let ((size (file-attribute-size (file-attributes file)))
+        (chunk 65536)
+        result done)
+    (while (not done)
+      (let ((beg (max 0 (- size chunk))))
+        (with-temp-buffer
+          (let ((coding-system-for-read 'utf-8))
+            (insert-file-contents file nil beg size))
+          (goto-char (point-max))
+          (when (re-search-backward "\"type\":\"assistant\"" nil t)
+            (let ((eol (line-end-position)))
+              (goto-char (line-beginning-position))
+              (when (re-search-forward
+                     "\"timestamp\":\"\\([^\"]+\\)\"" eol t)
+                (setq result (ignore-errors
+                               (float-time (date-to-time (match-string 1))))))))
+          (setq done (or result (= beg 0) (>= chunk (* 4 1024 1024))))
+          (setq chunk (* chunk 4)))))
+    result))
+
+(defun aero/claude--reply-time (file)
+  "Return when Claude last replied in FILE, falling back to its mtime.
+The file's own mtime moves on resume and on bookkeeping records, so it
+misreports activity."
+  (let* ((attrs (file-attributes file))
+         (mtime (float-time (file-attribute-modification-time attrs)))
+         (stamp (cons mtime (file-attribute-size attrs)))
+         (hit (gethash file aero/claude--reply-cache)))
+    (if (and hit (equal (car hit) stamp))
+        (or (cdr hit) mtime)
+      (let ((time (aero/claude--last-reply-time file)))
+        (puthash file (cons stamp time) aero/claude--reply-cache)
+        (or time mtime)))))
+
 (defun aero/claude--session-from-file (file customs)
   "Return a session plist for transcript FILE, or nil. CUSTOMS maps id to title."
   (when-let* ((id (file-name-base file))
@@ -904,7 +946,7 @@ command, so take the cwd from the first record that has one."
                              (aero/claude--pinned-fallback-meta file)))))
     (list :id id
           :busy (aero/claude--busy-p file)
-          :mtime (car meta)
+          :mtime (aero/claude--reply-time file)
           :root (or (cadr meta) default-directory)
           :title (or (aero/claude--stored-title id)
                      (gethash id customs)
@@ -931,8 +973,7 @@ Each is a plist with :id :title :root :mtime :pinned and :buffer."
                       :title (or title "new session")
                       :root (buffer-local-value 'aero/claude--root buf)
                       :mtime (if file
-                                 (float-time (file-attribute-modification-time
-                                              (file-attributes file)))
+                                 (aero/claude--reply-time file)
                                (float-time)))
                 live))))
     (dolist (file hist-files)
