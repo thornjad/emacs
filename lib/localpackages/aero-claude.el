@@ -816,11 +816,14 @@ KIND is `custom' or `auto'. Lets a scan skip files unchanged since the last.")
           (file-attribute-size attrs))))
 
 (defun aero/claude--scan-titles (files)
-  "Scan FILES with ripgrep and store their title records in the cache."
-  (let ((per-file (make-hash-table :test 'equal)))
+  "Scan FILES with ripgrep and store their title records in the cache.
+Does nothing for an empty FILES: rg with no paths searches the whole cwd."
+  (when files
+   (let ((per-file (make-hash-table :test 'equal)))
     (dolist (f files) (puthash f nil per-file))
     (with-temp-buffer
-      (let ((coding-system-for-read 'utf-8))
+      (let ((coding-system-for-read 'utf-8)
+            (default-directory aero/claude--projects-dir))
         (apply #'call-process "rg" nil t nil "--no-line-number" "-o" "--with-filename"
                aero/claude--title-regexp "--" files))
       (goto-char (point-min))
@@ -838,7 +841,7 @@ KIND is `custom' or `auto'. Lets a scan skip files unchanged since the last.")
                (when-let* ((stamp (aero/claude--file-stamp file)))
                  (puthash file (cons (car stamp) (cons (cdr stamp) (nreverse titles)))
                           aero/claude--title-cache)))
-             per-file)))
+             per-file))))
 
 (defun aero/claude--transcript-title-tables (files)
   "Return (CUSTOM . AUTO), hashes from session id to a title in transcript FILES.
