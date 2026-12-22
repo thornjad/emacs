@@ -1064,6 +1064,34 @@ captures \"september\" \"14\" \"2026\").")
 
 ;; A fantastic note-taking system, used for building a second brain.
 
+;; When an org-roam update raises `org-roam-db-version', its upgrade path
+;; (`org-roam-db--upgrade-maybe') runs a forced `org-roam-db-sync' inside an
+;; emacsql transaction. The forced sync closes and deletes the database, so the
+;; transaction's ROLLBACK hits a closed handle and startup dies with
+;; `(emacsql-error sqlitep nil)'. The database only holds data derived from the
+;; org files, so before org-roam opens it, delete a stale one and let org-roam
+;; build a fresh database instead. A newer database is left alone so org-roam's
+;; own "newer version" error still fires.
+
+(defun aero/org-roam-db-discard-stale ()
+  "Delete the org-roam database when its schema is older than org-roam's.
+Return non-nil if it was deleted."
+  (when (and (boundp 'org-roam-db-location)
+             (boundp 'org-roam-db-version)
+             (file-exists-p org-roam-db-location))
+    (let* ((db (sqlite-open org-roam-db-location))
+           (version (unwind-protect
+                        (caar (sqlite-select db "PRAGMA user_version"))
+                      (sqlite-close db))))
+      (when (and (integerp version) (< version org-roam-db-version))
+        (when (fboundp 'org-roam-db--close-all)
+          (org-roam-db--close-all))
+        (dolist (suffix '("" "-wal" "-shm" "-journal"))
+          (delete-file (concat org-roam-db-location suffix)))
+        (message "org-roam db schema %d < %d: deleted, rebuilding"
+                 version org-roam-db-version)
+        t))))
+
 (package! org-roam :borg "org-roam/org-roam" :borg-load-path ("." "extensions")
   :after (general org)
   :functions (org-roam-node-find
@@ -1164,6 +1192,7 @@ Italicized when NODE is a subheading rather than a whole file."
     "vV" '(aero/org-roam-db-vacuum :wk "vacuum database"))
 
   :config
+  (aero/org-roam-db-discard-stale)
   (org-roam-db-autosync-mode))
 
 ;;;;; Database performance optimizations
